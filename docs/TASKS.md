@@ -4,10 +4,10 @@ Spec: [SPEC.md](SPEC.md) · Agent guide: [AGENTS.md](../AGENTS.md)
 
 ## Status
 
-- Next: T001
-- Last done: none
+- Next: T002
+- Last done: T001 (`5f790a46f9`)
 - Last review: none
-- Notes for the next session: No app code exists yet. Both milestones are fully detailed because the scope is small; verify the external engine early rather than speculating about a solver rewrite.
+- Notes for the next session: Home has no play controls until T003 can start real puzzles.
 
 ## Checked, don't redo
 
@@ -16,14 +16,8 @@ Spec: [SPEC.md](SPEC.md) · Agent guide: [AGENTS.md](../AGENTS.md)
 
 ## M1 — Play a complete game from the launch pack
 
-- [ ] T001 — Launch the native app from Nix
-  - Spec: Delivery decision, Visual direction
-  - Files: `flake.nix`, `flake.lock`, `pyproject.toml`, `src/sudoku/`, `AGENTS.md`
-  - Change: Package the GTK Home window, dev shell, command checks, and desktop entry. Set up a focused Python test command. Establish a git baseline if there is still no repository.
-  - Done when: `nix build .` and `nix flake check` pass; `GDK_BACKEND=wayland nix run .` opens Home on Hyprland; the installed desktop entry starts the same app; working commands are recorded in `AGENTS.md`.
-
 - [ ] T002 — Produce the rated first-play pack
-  - Spec: Difficulty and puzzle supply, Delivery decision · Depends on: T001
+  - Spec: Difficulty and puzzle supply, Delivery decision
   - Files: `flake.nix`, `src/sudoku/engine.py`, `src/sudoku/puzzles/`, `tests/`
   - Change: Pin and package HoDoKu with a Nix JRE; characterize headless generation and rating for each tier, including process exit and parsing. Add a reproducible pack-building command over an engine adapter, independent uniqueness validation, and the fixed profile. Capture parameters and starting batch bounds from small per-tier samples.
   - Done when: The packaged engine validates or rejects sample grids without a display. The pack has at least three distinct, uniquely solvable grids per tier with complete non-brute-force paths and reproducible ratings. Invalid, ambiguous, and mismatched ratings are rejected; record the observed refill constraints for T008.
@@ -53,7 +47,7 @@ Spec: [SPEC.md](SPEC.md) · Agent guide: [AGENTS.md](../AGENTS.md)
   - Done when: Cancel preserves the board; confirming retains the puzzle and Auto Candidate preference but clears play state and undo history. Reset on a solved puzzle makes it resumable again and does not consume a new puzzle.
 
 - [ ] M1-review — Review the playable loop
-  - Range: Initial planning baseline through T006.
+  - Range: Initial planning baseline (`26c53b552e`) through T006.
   - Verify: Use the review-changes skill. Exercise a complete seeded game on Hyprland and check the board against the reference, including selection, colors, keyboard reachability, and a narrow tile. Check the engine validation and per-task test coverage; fix small findings and add tasks for larger ones.
 
 ## M2 — Resume, refill, and get a hint
