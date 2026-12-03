@@ -1,0 +1,223 @@
+import os
+import re
+import secrets
+import subprocess
+from dataclasses import dataclass
+from enum import StrEnum
+from tempfile import TemporaryDirectory
+
+
+class Difficulty(StrEnum):
+    HARD = "Hard"
+    EXTREME = "Extreme"
+    IMPOSSIBLE = "Impossible"
+
+
+_ENGINE_TIERS = {
+    Difficulty.HARD: "HARD",
+    Difficulty.EXTREME: "UNFAIR",
+    Difficulty.IMPOSSIBLE: "EXTREME",
+}
+_APP_TIERS = {tier: difficulty for difficulty, tier in _ENGINE_TIERS.items()}
+_GRID = re.compile(r"[0-9]{81}")
+_MOVE = re.compile(r"([0-9]|[1-7][0-9]|80):([1-9])")
+_TECHNIQUE = re.compile(r"[A-Z][A-Z0-9_]*")
+_UNRATED_STEPS = {"BRUTE_FORCE", "GIVE_UP", "INCOMPLETE", "TEMPLATE_SET", "TEMPLATE_DEL"}
+_CELLS = tuple((i // 9, 9 + i % 9, 18 + i // 27 * 3 + i % 9 // 3) for i in range(81))
+_PEERS = tuple(tuple(j for j, (r, c, b) in enumerate(_CELLS) if i != j and (r == row or c == col or b == box))
+               for i, (row, col, box) in enumerate(_CELLS))
+_ALL_DIGITS = (1 << 9) - 1
+
+
+class PuzzleError(ValueError):
+    pass
+
+
+class EngineError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class Puzzle:
+    difficulty: Difficulty
+    givens: str
+    solution: str
+    score: int
+
+
+def unique_solution(givens: str) -> str:
+    if not _GRID.fullmatch(givens):
+        raise PuzzleError("invalid grid: expected 81 digits, with 0 for blanks")
+    board = [int(digit) for digit in givens]
+    used = [0] * 27
+    blanks = []
+    for cell, digit in enumerate(board):
+        if digit == 0:
+            blanks.append(cell)
+            continue
+        bit = 1 << (digit - 1)
+        for unit in _CELLS[cell]:
+            if used[unit] & bit:
+                raise PuzzleError("invalid grid: conflicting givens")
+            used[unit] |= bit
+
+    solution = None
+
+    def search(start):
+        nonlocal solution
+        if start == len(blanks):
+            if solution is not None:
+                raise PuzzleError("grid has multiple solutions")
+            solution = "".join(map(str, board))
+            return
+        best = 10
+        for index in range(start, len(blanks)):
+            row, column, box = _CELLS[blanks[index]]
+            available = _ALL_DIGITS & ~(used[row] | used[column] | used[box])
+            count = available.bit_count()
+            if count == 0:
+                return
+            if count < best:
+                best_index, choices, best = index, available, count
+                if count == 1:
+                    break
+        blanks[start], blanks[best_index] = blanks[best_index], blanks[start]
+        cell = blanks[start]
+        row, column, box = _CELLS[cell]
+        while choices:
+            bit = choices & -choices
+            choices ^= bit
+            board[cell] = bit.bit_length()
+            used[row] |= bit
+            used[column] |= bit
+            used[box] |= bit
+            search(start + 1)
+            used[row] ^= bit
+            used[column] ^= bit
+            used[box] ^= bit
+        blanks[start], blanks[best_index] = blanks[best_index], blanks[start]
+
+    search(0)
+    if solution is None:
+        raise PuzzleError("grid has no solution")
+    return solution
+
+
+def _moves(field):
+    if field:
+        for token in field.split(","):
+            match = _MOVE.fullmatch(token)
+            if not match:
+                raise EngineError("malformed move in HoDoKu path")
+            yield int(match[1]), match[2]
+
+
+def _replay(givens, solution, steps):
+    board = list(givens)
+    candidates = [set("123456789") - {board[peer] for peer in _PEERS[cell]} if value == "0" else set()
+                  for cell, value in enumerate(board)]
+    for technique, placements, eliminations in steps:
+        if technique in _UNRATED_STEPS or not (placements or eliminations):
+            raise PuzzleError(f"unrated HoDoKu step: {technique}")
+        for cell, digit in _moves(eliminations):
+            if digit == solution[cell] or digit not in candidates[cell]:
+                raise PuzzleError(f"invalid HoDoKu elimination: {technique}")
+            candidates[cell].remove(digit)
+        for cell, digit in _moves(placements):
+            if digit != solution[cell] or digit not in candidates[cell]:
+                raise PuzzleError(f"invalid HoDoKu placement: {technique}")
+            board[cell] = digit
+            candidates[cell].clear()
+            for peer in _PEERS[cell]:
+                candidates[peer].discard(digit)
+    if not steps or "".join(board) != solution:
+        raise PuzzleError("incomplete HoDoKu path")
+
+
+def _reports(output):
+    lines = output.splitlines()
+    if not lines or lines.pop() != "DONE":
+        raise EngineError("missing HoDoKu completion record")
+    records = iter(lines)
+    header = next(records, "").split("\t")
+    if len(header) < 2 or header[0] != "T" or not all(map(_TECHNIQUE.fullmatch, header[1:])):
+        raise EngineError("missing or malformed HoDoKu technique profile")
+    techniques = set(header[1:])
+    report = None
+    for line in records:
+        fields = line.split("\t")
+        if len(fields) == 5 and fields[0] == "R":
+            if report is not None:
+                yield report, steps
+            _, givens, tier, score, solution = fields
+            if not _GRID.fullmatch(givens) or not _GRID.fullmatch(solution) or not re.fullmatch(r"[1-9][0-9]{0,9}", score):
+                raise EngineError("malformed HoDoKu rating")
+            report = (givens, tier, int(score), solution)
+            steps = []
+        elif len(fields) == 4 and fields[0] == "S" and report is not None:
+            if fields[1] not in techniques:
+                raise EngineError(f"unknown HoDoKu technique: {fields[1]}")
+            steps.append(tuple(fields[1:]))
+        else:
+            raise EngineError("unexpected HoDoKu output")
+    if report is not None:
+        yield report, steps
+
+
+def _admit(report, steps, difficulty, *, givens=None, solution=None):
+    reported_givens, tier, score, reported_solution = report
+    if givens is not None and givens != reported_givens:
+        raise EngineError("HoDoKu rated a different grid")
+    if _APP_TIERS.get(tier) != difficulty:
+        raise PuzzleError(f"expected {difficulty}, got HoDoKu {tier}")
+    if solution is None:
+        solution = unique_solution(reported_givens)
+    if reported_solution != solution:
+        raise PuzzleError("HoDoKu solution disagrees with the unique solution")
+    _replay(reported_givens, solution, steps)
+    return Puzzle(difficulty, reported_givens, solution, score)
+
+
+class Engine:
+    def __init__(self, executable: str | None = None):
+        command = executable or os.environ.get("SUDOKU_HODOKU", "sudoku-hodoku")
+        self.executable = os.path.abspath(command) if os.path.dirname(command) else command
+
+    def _run(self, args, timeout):
+        with TemporaryDirectory(prefix="sudoku-hodoku-") as work:
+            try:
+                result = subprocess.run(
+                    [self.executable, *map(str, args)], cwd=work, stdin=subprocess.DEVNULL,
+                    capture_output=True, text=True, encoding="utf-8", timeout=timeout,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise EngineError(f"HoDoKu timed out after {timeout:g}s") from exc
+            except (OSError, UnicodeError) as exc:
+                raise EngineError(f"could not run HoDoKu: {exc}") from exc
+        if result.returncode != 0:
+            raise EngineError(f"HoDoKu exited with status {result.returncode}: {result.stderr.strip()}")
+        return tuple(_reports(result.stdout))
+
+    def rate(self, givens: str, difficulty: Difficulty, *, timeout: float = 5) -> Puzzle:
+        solution = unique_solution(givens)
+        reports = self._run(("rate", givens), timeout)
+        if not reports:
+            raise PuzzleError("HoDoKu found no complete rated path")
+        if len(reports) != 1:
+            raise EngineError("expected exactly one HoDoKu rating")
+        report, steps = reports[0]
+        return _admit(report, steps, difficulty, givens=givens, solution=solution)
+
+    def generate(self, difficulty: Difficulty, *, count: int, attempts: int, timeout: float,
+                 seed: int | None = None) -> tuple[Puzzle, ...]:
+        if not 1 <= count <= attempts:
+            raise ValueError("generation requires 1 <= count <= attempts")
+        if seed is None:
+            seed = secrets.randbits(48)
+        reports = self._run(("generate", _ENGINE_TIERS[difficulty], count, attempts, seed), timeout)
+        if len(reports) > count:
+            raise EngineError("too many HoDoKu generation results")
+        puzzles = tuple(_admit(report, steps, difficulty) for report, steps in reports)
+        if len({puzzle.givens for puzzle in puzzles}) != len(puzzles):
+            raise PuzzleError("duplicate generated givens")
+        return puzzles

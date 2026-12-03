@@ -10,9 +10,10 @@ dependencies = ["PyGObject"]
 
 [project.scripts]
 sudoku = "sudoku.app:main"
+sudoku-pack = "sudoku.pack:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-sudoku = ["sudoku.svg"]
+sudoku = ["sudoku.svg", "puzzles/launch.json"]
