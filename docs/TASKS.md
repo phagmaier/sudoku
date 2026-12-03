@@ -4,23 +4,17 @@ Spec: [SPEC.md](SPEC.md) · Agent guide: [AGENTS.md](../AGENTS.md)
 
 ## Status
 
-- Next: T002
-- Last done: T001 (`5f790a46f9`)
+- Next: T003
+- Last done: T002 (`aa7b73e315`)
 - Last review: none
-- Notes for the next session: Home has no play controls until T003 can start real puzzles.
+- Notes for the next session: `sudoku.pack.load_pack()` supplies the verified launch puzzles; it does not start the engine.
 
 ## Checked, don't redo
 
 - The board reference is approved; no visual alternatives are needed.
-- GTK has a native Wayland backend, and HoDoKu documents difficulty-based generation and logic paths. Those are documentation checks, not proof that the packaged app or headless worker runs.
+- The packaged HoDoKu worker runs without a display. The flake re-rates and regenerates the launch pack.
 
 ## M1 — Play a complete game from the launch pack
-
-- [ ] T002 — Produce the rated first-play pack
-  - Spec: Difficulty and puzzle supply, Delivery decision
-  - Files: `flake.nix`, `src/sudoku/engine.py`, `src/sudoku/puzzles/`, `tests/`
-  - Change: Pin and package HoDoKu with a Nix JRE; characterize headless generation and rating for each tier, including process exit and parsing. Add a reproducible pack-building command over an engine adapter, independent uniqueness validation, and the fixed profile. Capture parameters and starting batch bounds from small per-tier samples.
-  - Done when: The packaged engine validates or rejects sample grids without a display. The pack has at least three distinct, uniquely solvable grids per tier with complete non-brute-force paths and reproducible ratings. Invalid, ambiguous, and mismatched ratings are rejected; record the observed refill constraints for T008.
 
 - [ ] T003 — Start a puzzle and play digits
   - Spec: Home and resume, Playing a puzzle → Board and input, Visual direction · Depends on: T002
@@ -62,6 +56,7 @@ Spec: [SPEC.md](SPEC.md) · Agent guide: [AGENTS.md](../AGENTS.md)
   - Spec: Difficulty and puzzle supply, Home and resume · Depends on: T002, T007
   - Files: `src/sudoku/engine.py`, `src/sudoku/storage.py`, `src/sudoku/`, `tests/`
   - Change: Fill bounded queues off the GTK main loop, validate results before insert, prioritize requested empty tiers without starving others, and expose preparing and retry states without auto-start. Shut down and reap outstanding work on exit.
+  - Starting limits and observed worker behavior: [launch pack refill notes](../src/sudoku/puzzles/README.md#refill-starting-bounds-t008).
   - Done when: A runtime-generated puzzle appears in its correct tier without blocking input. An exhausted tier leaves active play and the other tiers usable. Cancel or a late result does not replace the active game or consume a new puzzle. Timeout and retry recover, and closing the app leaves no worker process behind.
 
 - [ ] T009 — Point to a cell without giving away the move
