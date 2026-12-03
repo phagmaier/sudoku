@@ -9,11 +9,6 @@ Spec: [SPEC.md](SPEC.md) · Agent guide: [AGENTS.md](../AGENTS.md)
 - Last review: none
 - Notes for the next session: `Game.enter`, `Game.clear`, and `Game.undo` return cells to redraw, including peers affected by candidate changes. That result does not identify which entry changed for Check marks.
 
-## Checked, don't redo
-
-- The board reference is approved; no visual alternatives are needed.
-- The packaged HoDoKu worker runs without a display. The flake re-rates and regenerates the launch pack.
-
 ## M1 — Play a complete game from the launch pack
 
 - [ ] T005 — Verify entries and recognize a solved board

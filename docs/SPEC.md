@@ -61,7 +61,3 @@ Use [Python, GTK 4, and a pinned Nix flake with HoDoKu as a subprocess](adr/0001
 - Exercise a full game flow: launch a tier, navigate by mouse and keyboard, edit and undo entries and candidates, Check, Reset with cancel and confirm, solve, and return Home. Cover manual/auto round-trips and exclusion persistence across legal-to-illegal transitions.
 - Reopen and resume. Exercise replacement cancellation, a save/load failure, an exhausted tier, worker timeout and retry, runtime refill, and app exit while generation is active. Verify that unrelated tiers and the current game remain available.
 - Exercise Hint for a placement, an elimination, and an unavailable state without changing the board. Launch the packaged app on Hyprland with the Wayland backend; inspect the board against the reference in a normal and a narrow tile and launch from the installed desktop entry.
-
-## Open questions
-
-No product decisions remain open. The first engine integration checks headless generation and measures per-tier throughput to set refill batch sizes and timeouts. If Impossible refill is impractically slow on the target system, report the trade-off rather than lowering its rating silently.
