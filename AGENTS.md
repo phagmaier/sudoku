@@ -1,0 +1,15 @@
+# Sudoku
+
+An offline classic Sudoku desktop app for NixOS/Hyprland. Behavior and acceptance criteria are in [docs/SPEC.md](docs/SPEC.md); start implementation from [docs/TASKS.md](docs/TASKS.md).
+
+## Stack and commands
+
+- Use Python, GTK 4 via PyGObject, and a pinned Nix flake. Keep board rules and tests independent of GTK. See the [stack decision](docs/adr/0001-native-gtk-and-puzzle-engine.md) for the external engine and packaging constraints.
+- The foundation task establishes `nix run .`, `nix build .`, and `nix flake check`. Record the focused test command here once the harness exists.
+
+## Invariants and verification
+
+- Every admitted grid has one independently verified solution. Givens are immutable, and candidates never count as entries.
+- Keep manual notes, automatic exclusions, and derived legality distinct. A player's marks are not evidence for a hint.
+- Puzzle activation and consumption must agree on disk; canceling or failing to start a game must not consume it. Never run generation on the GTK main loop.
+- For UI changes, launch the packaged app in a real Hyprland session with `GDK_BACKEND=wayland`. Check mouse and keyboard paths and resize the tile; use [the reference image](sudoku.png) for visual comparison. A headless test does not verify the Wayland surface.

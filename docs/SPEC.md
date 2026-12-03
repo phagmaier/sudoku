@@ -1,0 +1,67 @@
+# Sudoku specification
+
+## Goal and scope
+
+A desktop app for difficult classic 9×9 Sudoku, for one player on two NixOS machines running Hyprland. Play and generation work offline. No stats, timers, accounts, cross-machine sync, or portability work beyond the target setup.
+
+## Home and resume
+
+- The app opens at Home. It offers new puzzles in **Hard**, **Extreme**, and **Impossible**, plus **Resume** when a game is unfinished. Difficulty cannot change mid-puzzle.
+- Autosave one unfinished game on this machine. Resume restores the grid, both candidate layers, undo history, selected cell, and input and auto-candidate modes. Check colors and temporary messages are not saved. Returning Home or closing the app does not discard the game.
+- Starting a ready puzzle asks before replacing an unfinished game. Cancel leaves the save and puzzle queue unchanged. If no puzzle is ready, the player can wait or return to the current game without losing progress. Replace the save only when a new board has actually started.
+- Show a recoverable message if a game cannot be saved or loaded; do not silently discard unreadable state. The player can still access Home.
+
+## Difficulty and puzzle supply
+
+- Every used grid has exactly one solution and a complete technique-rated solution path. Reject unsolvable, ambiguous, unrated, or brute-force-only puzzles. Clue count alone does not establish difficulty.
+- Use a pinned technique order and score profile. Map HoDoKu's **Hard → Hard**, **Unfair → Extreme**, and **Extreme → Impossible**. Easy and Medium are not offered. Impossible is the hardest offered tier, not an unsolvable puzzle.
+- Ship at least three puzzles per tier produced and validated by the same pipeline used for background generation. Selecting a tier with a ready puzzle starts without waiting for generation. Keep a small, bounded local queue per tier and top it up while the app is open. No manual Generate button; a tier in use must not prevent other tiers from refilling.
+- Do not serve the same givens as a new puzzle twice on the same installation. A puzzle is consumed when play starts, not when it is generated or offered. Resume and Reset intentionally use the same puzzle.
+- If a queue is empty, show that its tier is preparing and prioritize it. Keep Home, Resume, and the other tiers usable. Do not start a board automatically or substitute a different tier. On a generation error or timeout, show that the tier isn't ready and allow retry. Canceling a wait leaves any eventual puzzle available for later. Generation must not block play or keep running after the app closes.
+
+## Playing a puzzle
+
+### Board and input
+
+- A **given** is a fixed starting digit. An **entry** is a player-entered digit. A **candidate** is a small mark in an empty cell; it is never an entry. A cell with a digit shows no candidates.
+- Select by clicking a cell or pressing an arrow; stop at the board edge. A new game selects the first empty cell and starts in **Normal** mode with **Auto Candidate** on.
+- Normal mode places or replaces the selected editable cell's digit. Wrong entries are allowed without live assessment. Candidate mode toggles the selected digit as a candidate in an empty cell; it never changes a filled cell or a given.
+- On the board, Tab toggles the visible **Normal** and **Candidate** modes. The number row and numeric keypad enter 1–9. Backspace/Delete match the on-screen clear button. Outside the board use ordinary Tab traversal; from the board, Shift+Tab moves focus out so every side control remains keyboard reachable.
+- Clear in Normal mode removes the selected entry. In Candidate mode it empties manual notes or restores all legal automatic candidates in the selected empty cell. Mouse and keyboard actions have the same effects. Givens cannot be changed or cleared.
+- Undo (also Ctrl+Z) reverses the last entry or candidate edit, including its candidate side effects. It does not undo navigation, mode changes, Check, or Hint. Undo with no edits does nothing.
+
+### Manual notes and Auto Candidate
+
+- Manual notes are explicitly added or removed. The app accepts legal digits as notes. Placing an entry clears that cell's manual notes and removes the placed digit from manual notes in its peers (other cells in its row, column, or box). Clearing an entry does not automatically recreate manual notes; Undo restores the notes removed by the undone move.
+- Auto Candidate starts from the digits allowed by the current row, column, and box. It subtracts the player's manual **exclusions** in that cell. Toggling an allowed candidate removes it or restores it. Placing, replacing, clearing, or undoing entries refreshes legal candidates immediately; an excluded digit stays excluded even across temporary illegality or while its cell is filled. Clearing it in Candidate mode, explicitly restoring it, Reset, or undoing the exclusion can bring it back.
+- Turning Auto Candidate on or off switches between the automatic display and the separate manual notes; it never converts or overwrites either layer.
+
+### Check, reset, and completion
+
+- **Check** compares current player entries with the unique solution only when requested. Mark correct entries **blue** and incorrect entries **red**; leave givens, empty cells, and candidates unmarked. Also show a text result, including when there are no entries. Never show the correct replacement. Editing an entry removes its existing mark; a new Check replaces the marks.
+- **Reset** asks for confirmation and restarts the same puzzle from its givens. It clears entries, manual notes, exclusions, Check marks, and undo history; it resets selection and input mode while retaining the current Auto Candidate setting. Cancel makes no change.
+- Recognize completion only when the entire board matches the unique solution. Show a solved state with Home and Reset; stop editing the solved board and do not show it as an unfinished game on Home. A full incorrect board remains editable without an automatic Check. Resetting a solved board makes it the unfinished game again.
+
+### Hints
+
+- **Hint** points by selecting a useful empty cell for a logical next step, preferring a direct placement and otherwise selecting a cell with a justified candidate elimination. It does not reveal the digit, explain the step, or change entries, candidates, or undo history.
+- Analyze the current board, not the original givens alone. The player's notes or exclusions are not proof that a digit is impossible. Auto Candidate hints should not point at an elimination the player has already made. If there is no supported useful step, say no hint is available. If incorrect entries prevent a sound hint, suggest Check without identifying the entries.
+
+## Visual direction
+
+Follow [the reference image](../sudoku.png), with Auto Candidate shown on: a large square board on the left and controls on the right, strong borders between 3×3 boxes, light cell dividers, pale highlighting for peers and amber for the selected cell, bold givens distinguishable from entries, and fixed 3×3 slots for candidates. The side panel includes the Normal/Candidate switch, 3×3 keypad, Clear, Undo, and Auto Candidate. Add Check, Reset, Hint, and Home without interrupting the board. Keep Check marks visible alongside selection and preserve keyboard focus cues. Home uses the same restrained styling without extra content. Keep the board square and controls reachable when the Hyprland tile is resized. The reference is the approved direction; no prototype is needed.
+
+## Delivery decision
+
+Use [Python, GTK 4, and a pinned Nix flake with HoDoKu as a subprocess](adr/0001-native-gtk-and-puzzle-engine.md). The flake exposes a runnable package and checks; the installed package supplies a desktop launcher. It must work natively under Wayland, without relying on XWayland, a browser, or a GNOME session.
+
+## Verification
+
+- Independently validate uniqueness and replay the rated path for seed and generated samples in all three tiers. Verify the sample profile's tier mapping and reject invalid/duplicate input.
+- Exercise a full game flow: launch a tier, navigate by mouse and keyboard, edit and undo entries and candidates, Check, Reset with cancel and confirm, solve, and return Home. Cover manual/auto round-trips and exclusion persistence across legal-to-illegal transitions.
+- Reopen and resume. Exercise replacement cancellation, a save/load failure, an exhausted tier, worker timeout and retry, runtime refill, and app exit while generation is active. Verify that unrelated tiers and the current game remain available.
+- Exercise Hint for a placement, an elimination, and an unavailable state without changing the board. Launch the packaged app on Hyprland with the Wayland backend; inspect the board against the reference in a normal and a narrow tile and launch from the installed desktop entry.
+
+## Open questions
+
+No product decisions remain open. The first engine integration checks headless generation and measures per-tier throughput to set refill batch sizes and timeouts. If Impossible refill is impractically slow on the target system, report the trade-off rather than lowering its rating silently.
