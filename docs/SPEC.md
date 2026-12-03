@@ -38,7 +38,7 @@ A desktop app for difficult classic 9×9 Sudoku, for one player on two NixOS mac
 
 ### Check, reset, and completion
 
-- **Check** compares current player entries with the unique solution only when requested. Mark correct entries **blue** and incorrect entries **red**; leave givens, empty cells, and candidates unmarked. Also show a text result, including when there are no entries. Never show the correct replacement. Editing an entry removes its existing mark; a new Check replaces the marks.
+- **Check** compares current player entries with the unique solution only when requested. Mark correct entries **blue** and incorrect entries **red**; leave givens, empty cells, and candidates unmarked. Report whether there are no entries, all entries are correct so far, or some entries are incorrect. Never show the correct replacement. Changing an entry, including with Undo, removes that entry's mark and dismisses the text result. Other entries keep their marks until the next Check, which replaces all marks, or until the player returns Home.
 - **Reset** asks for confirmation and restarts the same puzzle from its givens. It clears entries, manual notes, exclusions, Check marks, and undo history; it resets selection and input mode while retaining the current Auto Candidate setting. Cancel makes no change.
 - Recognize completion only when the entire board matches the unique solution. Show a solved state with Home and Reset; stop editing the solved board and do not show it as an unfinished game on Home. A full incorrect board remains editable without an automatic Check. Resetting a solved board makes it the unfinished game again.
 

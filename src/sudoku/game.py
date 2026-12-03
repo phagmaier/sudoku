@@ -1,9 +1,16 @@
 from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass
+from enum import Enum, auto
 
 from sudoku.board import ALL_DIGITS, DIGIT_BITS, PEERS
 from sudoku.engine import Difficulty, Puzzle
+
+
+class CheckResult(Enum):
+    NO_ENTRIES = auto()
+    ALL_CORRECT = auto()
+    INCORRECT_ENTRIES = auto()
 
 
 @dataclass(slots=True)
@@ -30,6 +37,38 @@ class Game:
         self._manual_notes = [0] * 81
         self._exclusions = [0] * 81
         self._history: list[_EntryEdit | _CandidateEdit] = []
+        self._check_marks: dict[int, bool] = {}
+        self.check_result: CheckResult | None = None
+        self._solved = False
+
+    @property
+    def solved(self) -> bool:
+        return self._solved
+
+    def entry_correctness(self, cell: int) -> bool | None:
+        return self._check_marks.get(cell)
+
+    def clear_check(self) -> None:
+        self._check_marks.clear()
+        self.check_result = None
+
+    def check(self) -> Iterable[int]:
+        marks = self._check_marks
+        marks.clear()
+        for cell, digit in enumerate(self._digits):
+            if digit and not self.is_given(cell):
+                marks[cell] = digit == int(self.puzzle.solution[cell])
+        if not marks:
+            self.check_result = CheckResult.NO_ENTRIES
+        elif all(marks.values()):
+            self.check_result = CheckResult.ALL_CORRECT
+        else:
+            self.check_result = CheckResult.INCORRECT_ENTRIES
+        return marks.keys()
+
+    def _entry_changed(self, cell: int) -> None:
+        self._check_marks.pop(cell, None)
+        self.check_result = None
 
     def is_given(self, cell: int) -> bool:
         return self.puzzle.givens[cell] != "0"
@@ -60,6 +99,8 @@ class Game:
         self.select(row * 9 + column)
 
     def enter(self, digit: int) -> tuple[int, ...]:
+        if self._solved:
+            return ()
         if not self.candidate_mode:
             return self._set_entry(digit)
         cell = self.selected
@@ -69,6 +110,8 @@ class Game:
         return self._set_candidates(self._candidate_layer(self.auto_candidates)[cell] ^ bit)
 
     def clear(self) -> tuple[int, ...]:
+        if self._solved:
+            return ()
         if not self.candidate_mode:
             return self._set_entry(0)
         if self._digits[self.selected]:
@@ -105,14 +148,19 @@ class Game:
                     self._manual_notes[changed] = remaining
         self._history.append(_EntryEdit(cell, previous, removed_notes))
         self._digits[cell] = digit
+        self._entry_changed(cell)
+        if digit and 0 not in self._digits:
+            self._solved = all(
+                entry == int(solution) for entry, solution in zip(self._digits, self.puzzle.solution)
+            )
         return affected
 
     @property
     def can_undo(self) -> bool:
-        return bool(self._history)
+        return not self._solved and bool(self._history)
 
     def undo(self) -> tuple[int, ...]:
-        if not self._history:
+        if not self.can_undo:
             return ()
         edit = self._history.pop()
         cell = edit.cell
@@ -120,6 +168,7 @@ class Game:
             self._candidate_layer(edit.automatic)[cell] = edit.previous
             return (cell,)
         self._digits[cell] = edit.previous
+        self._entry_changed(cell)
         for changed, notes in edit.removed_notes.items():
             self._manual_notes[changed] = notes
         return (cell, *PEERS[cell])
@@ -130,7 +179,13 @@ class Session:
         self._queues: dict[Difficulty, deque[Puzzle]] = {tier: deque() for tier in Difficulty}
         for puzzle in puzzles:
             self._queues[puzzle.difficulty].append(puzzle)
-        self.active: Game | None = None
+        self._current: Game | None = None
+
+    @property
+    def active(self) -> Game | None:
+        if self._current is not None and not self._current.solved:
+            return self._current
+        return None
 
     def available(self, tier: Difficulty) -> bool:
         return bool(self._queues[tier])
@@ -141,5 +196,5 @@ class Session:
             return None
         game = Game(queue[0])
         queue.popleft()
-        self.active = game
+        self._current = game
         return game

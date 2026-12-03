@@ -9,7 +9,7 @@ from gi.repository import Gdk, Gio, Gtk
 
 from sudoku.board import PEERS
 from sudoku.engine import Difficulty
-from sudoku.game import Game, Session
+from sudoku.game import CheckResult, Game, Session
 from sudoku.pack import load_pack
 
 
@@ -37,6 +37,8 @@ _STYLE = """
     .board .selected, .board .given.selected { background: #f59d08; }
     .board .candidate { color: #595959; font-size: 11px; font-weight: 400; }
     .board .selected .candidate { color: #151515; }
+    .board .entry-correct { color: #163a76; }
+    .board .entry-incorrect { color: #7c1427; }
     .board:focus-visible .selected { outline: 2px solid #151515; outline-offset: -3px; }
     .sudoku button.sudoku-key {
         color: #151515;
@@ -78,6 +80,13 @@ def _button(label: str, **properties) -> Gtk.Button:
 
 
 _DIGIT_LABELS = ("", *(str(digit) for digit in range(1, 10)))
+_ENTRY_STYLES = ("entry-incorrect", "entry-correct")
+_CHECK_MESSAGES = {
+    None: "",
+    CheckResult.NO_ENTRIES: "No entries to check.",
+    CheckResult.ALL_CORRECT: "All entries are correct so far.",
+    CheckResult.INCORRECT_ENTRIES: "Some entries are incorrect.",
+}
 
 
 class _Cell(Gtk.Button):
@@ -89,6 +98,7 @@ class _Cell(Gtk.Button):
         self._given = given
         self._shown_digit = -1
         self._shown_candidates = 0
+        self._shown_correctness = None
         self._digit = Gtk.Label()
         if given:
             self.add_css_class("given")
@@ -104,8 +114,11 @@ class _Cell(Gtk.Button):
             self._faces.add_child(self._digit)
             self.set_child(self._faces)
 
-    def display(self, digit: int, candidates: int) -> None:
-        if digit == self._shown_digit and candidates == self._shown_candidates:
+    def display(self, digit: int, candidates: int, correct: bool | None) -> None:
+        if (
+            digit == self._shown_digit and candidates == self._shown_candidates
+            and correct is self._shown_correctness
+        ):
             return
         if digit != self._shown_digit:
             self._digit.set_label(_DIGIT_LABELS[digit])
@@ -119,8 +132,16 @@ class _Cell(Gtk.Button):
             self._slots[number - 1].set_label(_DIGIT_LABELS[number] if candidates & bit else "")
             changed ^= bit
         self._shown_candidates = candidates
+        if correct is not self._shown_correctness:
+            if self._shown_correctness is not None:
+                self._digit.remove_css_class(_ENTRY_STYLES[self._shown_correctness])
+            if correct is not None:
+                self._digit.add_css_class(_ENTRY_STYLES[correct])
+            self._shown_correctness = correct
         if digit:
             value = f"given {digit}" if self._given else str(digit)
+            if correct is not None:
+                value += ", correct" if correct else ", incorrect"
         elif candidates:
             numbers = ", ".join(_DIGIT_LABELS[i + 1] for i in range(9) if candidates & (1 << i))
             value = f"candidates {numbers}"
@@ -159,6 +180,10 @@ class _PlayView(Gtk.Box):
         title = Gtk.Label(label=game.puzzle.difficulty, xalign=0)
         title.add_css_class("tier-title")
         controls.append(title)
+        self._panel = Gtk.Stack()
+        edit_controls = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self._panel.add_child(edit_controls)
+        controls.append(self._panel)
         modes = Gtk.Box(homogeneous=True, css_classes=["linked"])
         self._modes = tuple(
             Gtk.ToggleButton(label=label, focus_on_click=False, css_classes=["sudoku-key", "mode-key"])
@@ -169,7 +194,7 @@ class _PlayView(Gtk.Box):
         for candidate, mode in enumerate(self._modes):
             mode.connect("toggled", self._set_mode, bool(candidate))
             modes.append(mode)
-        controls.append(modes)
+        edit_controls.append(modes)
         keypad = _grid(8)
         for digit in range(1, 10):
             key = _button(str(digit), focus_on_click=False)
@@ -177,7 +202,7 @@ class _PlayView(Gtk.Box):
             key.connect("clicked", lambda _, number=digit: self._enter(number))
             row, column = divmod(digit - 1, 3)
             keypad.attach(key, column, row, 1, 1)
-        controls.append(keypad)
+        edit_controls.append(keypad)
         edits = _grid(8)
         clear = _button("Clear", focus_on_click=False)
         clear.connect("clicked", lambda _: self._clear())
@@ -186,13 +211,32 @@ class _PlayView(Gtk.Box):
         self._undo_button.connect("clicked", lambda _: self._undo())
         edits.attach(clear, 0, 0, 1, 1)
         edits.attach(self._undo_button, 1, 0, 1, 1)
-        controls.append(edits)
+        edit_controls.append(edits)
         auto = Gtk.CheckButton(label="Auto Candidate", active=game.auto_candidates, focus_on_click=False)
         auto.connect("toggled", self._set_auto)
-        controls.append(auto)
+        edit_controls.append(auto)
+        check = _button("Check", focus_on_click=False)
+        check.connect("clicked", self._check)
+        edit_controls.append(check)
+        self._check_status = Gtk.Label(
+            xalign=0, wrap=True, max_width_chars=22, accessible_role=Gtk.AccessibleRole.STATUS,
+        )
+        edit_controls.append(self._check_status)
+        self._solved_panel = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=10, valign=Gtk.Align.START,
+        )
+        self._solved_panel.append(Gtk.Label(
+            label="Puzzle solved", xalign=0, accessible_role=Gtk.AccessibleRole.STATUS,
+        ))
+        self._solved_home = _button("Home", focus_on_click=False)
         home = _button("Home", focus_on_click=False)
-        home.connect("clicked", lambda _: show_home())
-        controls.append(home)
+        for pane, button in ((edit_controls, home), (self._solved_panel, self._solved_home)):
+            button.connect("clicked", lambda _: show_home())
+            pane.append(button)
+        self._panel.add_child(self._solved_panel)
+        if game.solved:
+            self._panel.set_visible_child(self._solved_panel)
+        self._update_check_status()
         self.append(controls)
 
         keyboard = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
@@ -203,7 +247,8 @@ class _PlayView(Gtk.Box):
         self._board.grab_focus()
 
     def _show_cell(self, cell: int) -> None:
-        self._cells[cell].display(self._game.digit(cell), self._game.candidate_mask(cell))
+        game = self._game
+        self._cells[cell].display(game.digit(cell), game.candidate_mask(cell), game.entry_correctness(cell))
 
     def _highlight(self, selected: int, enabled: bool) -> None:
         button = self._cells[selected]
@@ -238,11 +283,36 @@ class _PlayView(Gtk.Box):
         for cell in range(len(self._cells)):
             self._show_cell(cell)
 
+    def _check(self, _button: Gtk.Button) -> None:
+        for cell in self._game.check():
+            self._show_cell(cell)
+        self._update_check_status()
+
+    def _update_check_status(self) -> None:
+        message = _CHECK_MESSAGES[self._game.check_result]
+        self._check_status.set_label(message)
+        self._check_status.set_visible(bool(message))
+
     def _board_changed(self, cells: tuple[int, ...]) -> None:
         if cells:
             for cell in cells:
                 self._show_cell(cell)
             self._undo_button.set_sensitive(self._game.can_undo)
+            if self._game.solved:
+                self._panel.set_visible_child(self._solved_panel)
+                self._solved_home.add_tick_callback(self._focus_solved_home)
+            else:
+                self._update_check_status()
+
+    @staticmethod
+    def _focus_solved_home(button: Gtk.Button, _clock: Gdk.FrameClock) -> bool:
+        if not button.get_width():
+            return True
+        if button.has_focus():
+            button.get_ancestor(Gtk.Viewport).scroll_to(button, None)
+        else:
+            button.grab_focus()
+        return False
 
     def _enter(self, digit: int) -> None:
         self._board_changed(self._game.enter(digit))
@@ -259,6 +329,8 @@ class _PlayView(Gtk.Box):
             self._undo()
             return True
         if modifiers not in (0, Gdk.ModifierType.SHIFT_MASK) or not self._board.has_focus():
+            return False
+        if self._game.solved and keyval in (Gdk.KEY_Tab, Gdk.KEY_KP_Tab, Gdk.KEY_ISO_Left_Tab):
             return False
         if modifiers and keyval in (Gdk.KEY_Tab, Gdk.KEY_KP_Tab, Gdk.KEY_ISO_Left_Tab):
             return self._modes[0].grab_focus()
@@ -313,6 +385,7 @@ class _SudokuWindow(Gtk.ApplicationWindow):
         home.append(mark)
         home.append(title)
         if (game := self._session.active) is not None:
+            game.clear_check()
             resume = _button("Resume")
             resume.connect("clicked", lambda _: self._show_game(game))
             home.append(resume)

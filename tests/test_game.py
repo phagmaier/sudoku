@@ -1,7 +1,7 @@
 import unittest
 
 from sudoku.engine import Difficulty
-from sudoku.game import Session
+from sudoku.game import CheckResult, Session
 from sudoku.pack import load_pack
 
 
@@ -162,6 +162,82 @@ class GameTests(unittest.TestCase):
         game.move(-1, 0)
         game.move(0, -1)
         self.assertEqual(game.selected, 70)
+
+    def test_check_marks_only_player_entries_and_replaces_the_previous_result(self):
+        game = self.session.start(Difficulty.HARD)
+        game.check()
+        self.assertIs(game.check_result, CheckResult.NO_ENTRIES)
+        for cell in (0, 7):
+            self.assertIsNone(game.entry_correctness(cell))
+
+        game.enter(7)
+        game.check()
+        self.assertIs(game.check_result, CheckResult.ALL_CORRECT)
+        self.assertIs(game.entry_correctness(0), True)
+
+        game.select(1)
+        game.enter(4)
+        self.assertIsNone(game.entry_correctness(1))
+        self.assertIsNone(game.check_result)
+        game.check()
+        self.assertIs(game.check_result, CheckResult.INCORRECT_ENTRIES)
+        self.assertIs(game.entry_correctness(0), True)
+        self.assertIs(game.entry_correctness(1), False)
+
+        game.enter(4)
+        self.assertIs(game.entry_correctness(1), False)
+        game.enter(8)
+        self.assertIsNone(game.entry_correctness(1))
+        self.assertIs(game.entry_correctness(0), True)
+        game.check()
+        self.assertIs(game.check_result, CheckResult.ALL_CORRECT)
+        self.assertIs(game.entry_correctness(1), True)
+        game.clear()
+        self.assertIsNone(game.entry_correctness(1))
+        game.undo()
+        self.assertIsNone(game.entry_correctness(1))
+
+    def test_undo_invalidates_a_checked_entry_but_not_a_candidate_edit(self):
+        game = self.session.start(Difficulty.HARD)
+        game.enter(4)
+        game.enter(7)
+        game.select(1)
+        game.candidate_mode = True
+        game.enter(8)
+        game.check()
+
+        self.assertIsNone(game.entry_correctness(1))
+        game.undo()
+        self.assertIs(game.entry_correctness(0), True)
+        self.assertIs(game.check_result, CheckResult.ALL_CORRECT)
+        game.undo()
+        self.assertEqual(game.digit(0), 4)
+        self.assertIsNone(game.entry_correctness(0))
+        self.assertIsNone(game.check_result)
+
+    def test_only_a_full_correct_board_stops_editing_and_leaves_resume(self):
+        game = self.session.start(Difficulty.HARD)
+        for cell, digit in enumerate(game.puzzle.solution):
+            if not game.is_given(cell) and cell != 0:
+                game.select(cell)
+                game.enter(int(digit))
+        game.select(0)
+        self.assertFalse(game.solved)
+
+        game.enter(4)
+        self.assertFalse(game.solved)
+        self.assertIs(self.session.active, game)
+        self.assertIsNone(game.check_result)
+        self.assertTrue(all(game.entry_correctness(cell) is None for cell in range(81)))
+
+        game.enter(7)
+        self.assertTrue(game.solved)
+        self.assertIsNone(self.session.active)
+        game.enter(4)
+        game.clear()
+        game.undo()
+        self.assertEqual(game.digit(0), 7)
+        self.assertEqual(self.session.start(Difficulty.HARD).puzzle, self.puzzles[1])
 
     def test_declined_replacement_preserves_game_and_next_seed(self):
         game = self.session.start(Difficulty.HARD)
