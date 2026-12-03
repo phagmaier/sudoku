@@ -5,7 +5,9 @@ An offline classic Sudoku desktop app for NixOS/Hyprland. Behavior and acceptanc
 ## Stack and commands
 
 - Use Python, GTK 4 via PyGObject, and a pinned Nix flake. Keep board rules and tests independent of GTK. See the [stack decision](docs/adr/0001-native-gtk-and-puzzle-engine.md) for the external engine and packaging constraints.
-- The foundation task establishes `nix run .`, `nix build .`, and `nix flake check`. Record the focused test command here once the harness exists.
+- Build with `nix build .`, run with `nix run .`, and validate the package and desktop entry with `nix flake check`.
+- Once game tests are added, run them without a display with `nix develop -c env PYTHONPATH=src python -m unittest discover`; use a specific test module instead of `discover` to focus the run.
+- Launch the built desktop entry with `nix develop -c env GDK_BACKEND=wayland gio launch "$PWD/result/share/applications/io.github.phagmaier.Sudoku.desktop"`.
 
 ## Invariants and verification
 
