@@ -27,26 +27,126 @@ class GameTests(unittest.TestCase):
 
     def test_undo_clear_and_replacement_without_undoing_navigation(self):
         game = self.session.start(Difficulty.HARD)
-        game.set_entry(9)
-        game.set_entry(4)
-        game.set_entry(4)
-        game.set_entry(0)
-        game.set_entry(0)
+        game.enter(9)
+        game.enter(4)
+        game.enter(4)
+        game.clear()
+        game.clear()
         game.move(1, 0)
 
         for expected in (4, 9, 0):
-            self.assertEqual(game.undo(), 0)
+            game.undo()
             self.assertEqual(game.digit(0), expected)
             self.assertEqual(game.selected, 9)
         self.assertFalse(game.can_undo)
 
     def test_givens_reject_edits_without_adding_undo_history(self):
         game = self.session.start(Difficulty.HARD)
-        game.set_entry(3)
+        game.enter(3)
         game.select(7)
-        game.set_entry(4)
-        game.set_entry(0)
+        game.enter(4)
+        game.clear()
 
+        self.assertEqual(game.digit(7), 9)
+        game.undo()
+        self.assertEqual(game.digit(0), 0)
+        self.assertFalse(game.can_undo)
+
+    def test_manual_notes_follow_entry_edits_and_undo_restores_them(self):
+        game = self.session.start(Difficulty.HARD)
+        game.auto_candidates = False
+        game.candidate_mode = True
+        for cell in (0, 2, 9, 20, 40):
+            game.select(cell)
+            game.enter(7)
+        game.select(2)
+        game.enter(4)
+        game.select(0)
+        game.enter(4)
+        game.candidate_mode = False
+        game.auto_candidates = True
+        game.enter(7)
+        game.auto_candidates = False
+
+        for cell in (0, 9, 20):
+            self.assertEqual(game.candidate_mask(cell), 0)
+        self.assertEqual(game.candidate_mask(2), 0b1000)
+        self.assertEqual(game.candidate_mask(40), 0b1000000)
+        game.clear()
+        for cell in (0, 9, 20):
+            self.assertEqual(game.candidate_mask(cell), 0)
+        self.assertEqual(game.candidate_mask(2), 0b1000)
+
+        game.undo()
+        game.undo()
+        self.assertEqual(game.candidate_mask(0), 0b1001000)
+        self.assertEqual(game.candidate_mask(2), 0b1001000)
+        for cell in (9, 20):
+            self.assertEqual(game.candidate_mask(cell), 0b1000000)
+
+    def test_automatic_exclusions_survive_hidden_and_illegal_states(self):
+        game = self.session.start(Difficulty.HARD)
+        self.assertFalse(game.candidate_mode)
+        self.assertEqual(game.candidate_mask(0), 0b11001001)
+        game.candidate_mode = True
+        game.enter(8)
+        self.assertEqual(game.candidate_mask(0), 0b01001001)
+
+        game.candidate_mode = False
+        game.enter(7)
+        self.assertEqual(game.candidate_mask(0), 0)
+        game.clear()
+        game.select(1)
+        game.enter(8)
+        self.assertEqual(game.candidate_mask(0), 0b01001001)
+        game.enter(4)
+        self.assertEqual(game.candidate_mask(0), 0b01000001)
+        game.enter(7)
+        self.assertEqual(game.candidate_mask(0), 0b00001001)
+        game.clear()
+        self.assertEqual(game.candidate_mask(0), 0b01001001)
+        game.undo()
+        self.assertEqual(game.candidate_mask(0), 0b00001001)
+        game.undo()
+        self.assertEqual(game.candidate_mask(0), 0b01000001)
+
+    def test_layer_switches_and_clear_undo_keep_notes_and_exclusions_separate(self):
+        game = self.session.start(Difficulty.HARD)
+        game.candidate_mode = True
+        game.enter(1)
+        game.auto_candidates = False
+        self.assertEqual(game.candidate_mask(0), 0)
+        game.enter(4)
+        game.clear()
+        self.assertEqual(game.candidate_mask(0), 0)
+
+        game.auto_candidates = True
+        self.assertEqual(game.candidate_mask(0), 0b11001000)
+        game.undo()
+        self.assertEqual(game.candidate_mask(0), 0b11001000)
+        game.clear()
+        self.assertEqual(game.candidate_mask(0), 0b11001001)
+        game.auto_candidates = False
+        game.undo()
+        self.assertEqual(game.candidate_mask(0), 0b1000)
+        game.auto_candidates = True
+        self.assertEqual(game.candidate_mask(0), 0b11001000)
+        game.enter(1)
+        self.assertEqual(game.candidate_mask(0), 0b11001001)
+
+    def test_candidate_edits_ignore_illegal_digits_and_filled_cells(self):
+        game = self.session.start(Difficulty.HARD)
+        game.enter(7)
+        game.candidate_mode = True
+        for auto in (True, False):
+            game.auto_candidates = auto
+            for cell in (0, 7):
+                game.select(cell)
+                game.enter(4)
+                game.clear()
+            game.select(1)
+            game.enter(7)
+        self.assertEqual(game.digit(0), 7)
         self.assertEqual(game.digit(7), 9)
         game.undo()
         self.assertEqual(game.digit(0), 0)
@@ -66,7 +166,7 @@ class GameTests(unittest.TestCase):
     def test_declined_replacement_preserves_game_and_next_seed(self):
         game = self.session.start(Difficulty.HARD)
         game.select(9)
-        game.set_entry(5)
+        game.enter(5)
 
         self.assertIsNone(self.session.start(Difficulty.EXTREME))
         self.assertIs(self.session.active, game)

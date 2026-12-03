@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from tempfile import TemporaryDirectory
 
+from sudoku.board import ALL_DIGITS, PEERS, UNITS_BY_CELL
+
 
 class Difficulty(StrEnum):
     HARD = "Hard"
@@ -23,10 +25,6 @@ _GRID = re.compile(r"[0-9]{81}")
 _MOVE = re.compile(r"([0-9]|[1-7][0-9]|80):([1-9])")
 _TECHNIQUE = re.compile(r"[A-Z][A-Z0-9_]*")
 _UNRATED_STEPS = {"BRUTE_FORCE", "GIVE_UP", "INCOMPLETE", "TEMPLATE_SET", "TEMPLATE_DEL"}
-_CELLS = tuple((i // 9, 9 + i % 9, 18 + i // 27 * 3 + i % 9 // 3) for i in range(81))
-_PEERS = tuple(tuple(j for j, (r, c, b) in enumerate(_CELLS) if i != j and (r == row or c == col or b == box))
-               for i, (row, col, box) in enumerate(_CELLS))
-_ALL_DIGITS = (1 << 9) - 1
 
 
 class PuzzleError(ValueError):
@@ -56,7 +54,7 @@ def unique_solution(givens: str) -> str:
             blanks.append(cell)
             continue
         bit = 1 << (digit - 1)
-        for unit in _CELLS[cell]:
+        for unit in UNITS_BY_CELL[cell]:
             if used[unit] & bit:
                 raise PuzzleError("invalid grid: conflicting givens")
             used[unit] |= bit
@@ -72,8 +70,8 @@ def unique_solution(givens: str) -> str:
             return
         best = 10
         for index in range(start, len(blanks)):
-            row, column, box = _CELLS[blanks[index]]
-            available = _ALL_DIGITS & ~(used[row] | used[column] | used[box])
+            row, column, box = UNITS_BY_CELL[blanks[index]]
+            available = ALL_DIGITS & ~(used[row] | used[column] | used[box])
             count = available.bit_count()
             if count == 0:
                 return
@@ -83,7 +81,7 @@ def unique_solution(givens: str) -> str:
                     break
         blanks[start], blanks[best_index] = blanks[best_index], blanks[start]
         cell = blanks[start]
-        row, column, box = _CELLS[cell]
+        row, column, box = UNITS_BY_CELL[cell]
         while choices:
             bit = choices & -choices
             choices ^= bit
@@ -114,7 +112,7 @@ def _moves(field):
 
 def _replay(givens, solution, steps):
     board = list(givens)
-    candidates = [set("123456789") - {board[peer] for peer in _PEERS[cell]} if value == "0" else set()
+    candidates = [set("123456789") - {board[peer] for peer in PEERS[cell]} if value == "0" else set()
                   for cell, value in enumerate(board)]
     for technique, placements, eliminations in steps:
         if technique in _UNRATED_STEPS or not (placements or eliminations):
@@ -128,7 +126,7 @@ def _replay(givens, solution, steps):
                 raise PuzzleError(f"invalid HoDoKu placement: {technique}")
             board[cell] = digit
             candidates[cell].clear()
-            for peer in _PEERS[cell]:
+            for peer in PEERS[cell]:
                 candidates[peer].discard(digit)
     if not steps or "".join(board) != solution:
         raise PuzzleError("incomplete HoDoKu path")
