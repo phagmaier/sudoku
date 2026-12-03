@@ -4,10 +4,10 @@ Spec: [SPEC.md](SPEC.md) · Agent guide: [AGENTS.md](../AGENTS.md)
 
 ## Status
 
-- Next: T003
-- Last done: T002 (`aa7b73e315`)
+- Next: T004
+- Last done: T003 (`ace647ec78`)
 - Last review: none
-- Notes for the next session: `sudoku.pack.load_pack()` supplies the verified launch puzzles; it does not start the engine.
+- Notes for the next session: `sudoku.game.Game` owns entries, selection, and undo history without GTK. `_PlayView` routes board and keypad input to it; Resume keeps the same game object.
 
 ## Checked, don't redo
 
@@ -15,12 +15,6 @@ Spec: [SPEC.md](SPEC.md) · Agent guide: [AGENTS.md](../AGENTS.md)
 - The packaged HoDoKu worker runs without a display. The flake re-rates and regenerates the launch pack.
 
 ## M1 — Play a complete game from the launch pack
-
-- [ ] T003 — Start a puzzle and play digits
-  - Spec: Home and resume, Playing a puzzle → Board and input, Visual direction · Depends on: T002
-  - Files: `src/sudoku/`, `tests/`
-  - Change: Open an actual puzzle from each difficulty on Home. Build a square board and side keypad; add selection, Normal entry, Clear, entry Undo, Home, and in-session Resume. Gate replacing an unfinished game and don't replay consumed seeds within the session.
-  - Done when: Each tier opens a correctly labeled grid; mouse, number row, keypad, and arrows work; replacement and clearing undo correctly; givens are immutable. Returning Home or canceling replacement preserves the board. No unimplemented controls are shown.
 
 - [ ] T004 — Edit candidates without losing eliminations
   - Spec: Playing a puzzle → Board and input, Manual notes and Auto Candidate, Visual direction · Depends on: T003
