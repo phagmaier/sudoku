@@ -71,6 +71,11 @@
             Categories=Game;LogicGame;
             EOF
           '';
+          installCheckPhase = ''
+            runHook preInstallCheck
+            env -u DISPLAY -u WAYLAND_DISPLAY "$out/bin/sudoku-pack" verify
+            runHook postInstallCheck
+          '';
           meta.mainProgram = "sudoku";
         };
     in {
@@ -96,7 +101,6 @@
           '';
           pack = pkgs.runCommand "sudoku-pack-check" { } ''
             unset DISPLAY WAYLAND_DISPLAY
-            ${sudoku}/bin/sudoku-pack verify
             ${sudoku}/bin/sudoku-pack build > rebuilt.json
             cmp rebuilt.json ${./src/sudoku/puzzles/launch.json}
             ${pkgs.python3}/bin/python ${./tests/check_pack_cli.py} \

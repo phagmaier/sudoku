@@ -189,7 +189,9 @@ class _PlayView(Gtk.Box):
         frame.set_child(self._board)
         self.append(frame)
 
-        controls = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, valign=Gtk.Align.START)
+        self._controls = controls = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=10, valign=Gtk.Align.START,
+        )
         title = Gtk.Label(label=game.puzzle.difficulty, xalign=0)
         title.add_css_class("tier-title")
         controls.append(title)
@@ -262,6 +264,13 @@ class _PlayView(Gtk.Box):
     def focus_board(self) -> None:
         self._board.grab_focus()
 
+    def scroll_target(self, focus: Gtk.Widget) -> Gtk.Widget:
+        if focus is self._board:
+            return self._cells[self._game.selected]
+        if focus is self._home_button and self._game.solved:
+            return self._controls
+        return focus
+
     def _show_cell(self, cell: int) -> None:
         game = self._game
         self._cells[cell].display(game.digit(cell), game.candidate_mask(cell), game.entry_correctness(cell))
@@ -316,7 +325,7 @@ class _PlayView(Gtk.Box):
             self._undo_button.set_sensitive(self._game.can_undo)
             if self._game.solved:
                 self._panel.set_visible_child(self._solved_panel)
-                self._home_button.add_tick_callback(self._focus_solved_home)
+                self._home_button.grab_focus()
             else:
                 self._update_check_status()
 
@@ -334,16 +343,6 @@ class _PlayView(Gtk.Box):
         self._board_changed(range(len(self._cells)))
         self.focus_board()
         self._show_selection(previous)
-
-    @staticmethod
-    def _focus_solved_home(button: Gtk.Button, _clock: Gdk.FrameClock) -> bool:
-        if not button.get_width():
-            return True
-        if button.has_focus():
-            button.get_ancestor(Gtk.Viewport).scroll_to(button, None)
-        else:
-            button.grab_focus()
-        return False
 
     def _enter(self, digit: int) -> None:
         self._board_changed(self._game.enter(digit))
@@ -391,8 +390,27 @@ class _SudokuWindow(Gtk.ApplicationWindow):
         self.set_titlebar(Gtk.HeaderBar(title_widget=Gtk.Box()))
         self.add_css_class("sudoku")
         self._scroller = Gtk.ScrolledWindow(overlay_scrolling=False)
+        self._viewport = Gtk.Viewport(scroll_to_focus=False)
+        self._scroller.set_child(self._viewport)
+        self._focus_layout_handler = 0
+        self.connect("notify::focus-widget", self._queue_focus_scroll)
         self.set_child(self._scroller)
         self._show_home()
+
+    def _queue_focus_scroll(self, _window, _property) -> None:
+        clock = self.get_frame_clock()
+        if clock is not None and not self._focus_layout_handler:
+            self._focus_layout_handler = clock.connect_after("layout", self._scroll_to_focus)
+            clock.request_phase(Gdk.FrameClockPhase.LAYOUT)
+
+    def _scroll_to_focus(self, clock: Gdk.FrameClock) -> None:
+        clock.disconnect(self._focus_layout_handler)
+        self._focus_layout_handler = 0
+        focus = self.get_focus()
+        if focus is not None and focus.is_ancestor(self._viewport):
+            view = self._viewport.get_child()
+            target = view.scroll_target(focus) if isinstance(view, _PlayView) else focus
+            self._viewport.scroll_to(target, None)
 
     def _show_home(self) -> None:
         home = Gtk.Box(
@@ -425,7 +443,7 @@ class _SudokuWindow(Gtk.ApplicationWindow):
             button = _button(tier if available else f"{tier} (none left)", sensitive=available)
             button.connect("clicked", lambda _, difficulty=tier: self._pick_tier(difficulty))
             home.append(button)
-        self._scroller.set_child(home)
+        self._viewport.set_child(home)
 
     def _pick_tier(self, tier: Difficulty) -> None:
         if self._session.active is None:
@@ -442,7 +460,7 @@ class _SudokuWindow(Gtk.ApplicationWindow):
 
     def _show_game(self, game: Game) -> None:
         view = _PlayView(game, self._show_home)
-        self._scroller.set_child(view)
+        self._viewport.set_child(view)
         view.focus_board()
 
 

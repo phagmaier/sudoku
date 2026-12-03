@@ -50,12 +50,18 @@ class WorkerProtocolTests(unittest.TestCase):
         rating = f"T\tNAKED_SINGLE\tBRUTE_FORCE\nR\t{GIVENS}\tHARD\t902\t{SOLUTION}\n"
         brute_force = rating + "S\tBRUTE_FORCE\t2:4\t\nDONE"
         unknown = _transcript(GIVENS, first_technique="UNKNOWN_TECHNIQUE")
+        transcript = _transcript(GIVENS)
+        report, first_step = transcript.split("\n", 2)[1:]
+        illegal_elimination = f"T\tNAKED_SINGLE\n{report}\nS\tNAKED_SINGLE\t\t2:4\n{first_step}"
+        wrong_placement = transcript.replace("S\tNAKED_SINGLE\t2:4\t", "S\tNAKED_SINGLE\t2:1\t", 1)
         cases = (
             ("raise SystemExit(7)", EngineError, "exited with status 7"),
             (f"print({rating!r}, end='')", EngineError, "missing HoDoKu completion"),
             (f"print({(rating + 'DONE')!r})", PuzzleError, "incomplete HoDoKu path"),
             (f"print({brute_force!r})", PuzzleError, "unrated HoDoKu step"),
             (f"print({unknown!r})", EngineError, "unknown HoDoKu technique"),
+            (f"print({illegal_elimination!r})", PuzzleError, "invalid HoDoKu elimination"),
+            (f"print({wrong_placement!r})", PuzzleError, "invalid HoDoKu placement"),
         )
         for body, error, message in cases:
             with self.subTest(message=message), self.assertRaisesRegex(error, message):
