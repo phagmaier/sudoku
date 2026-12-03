@@ -4,18 +4,12 @@ Spec: [SPEC.md](SPEC.md) · Agent guide: [AGENTS.md](../AGENTS.md)
 
 ## Status
 
-- Next: T005
-- Last done: T004 (`c581066018`)
+- Next: T006
+- Last done: T005 (`fd52995b3d`)
 - Last review: none
-- Notes for the next session: `Game.enter`, `Game.clear`, and `Game.undo` return cells to redraw, including peers affected by candidate changes. That result does not identify which entry changed for Check marks.
+- Notes for the next session: `Session.active` hides a solved `Game` while the play view still holds it. Reset the same game to make it resumable again without drawing from the queue.
 
 ## M1 — Play a complete game from the launch pack
-
-- [ ] T005 — Verify entries and recognize a solved board
-  - Spec: Playing a puzzle → Check, reset, and completion, Visual direction · Depends on: T003
-  - Files: `src/sudoku/`, `tests/`
-  - Change: Add on-request Check and a separate completion transition.
-  - Done when: Check distinguishes no entries, all correct so far, and mixed entries; checked player entries have the appropriate blue or red mark, but an edited entry loses its mark. A full wrong board gives no live correctness feedback; a correct board shows completion and no longer appears in Resume.
 
 - [ ] T006 — Restart the current puzzle
   - Spec: Playing a puzzle → Check, reset, and completion · Depends on: T004, T005
