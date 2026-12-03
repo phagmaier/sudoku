@@ -4,15 +4,9 @@ Spec: [SPEC.md](SPEC.md) · Agent guide: [AGENTS.md](../AGENTS.md)
 
 ## Status
 
-- Next: M1-review
-- Last done: T006 (`a109fb6c60`)
-- Last review: none
-
-## M1 — Play a complete game from the launch pack
-
-- [ ] M1-review — Review the playable loop
-  - Range: Initial planning baseline (`26c53b552e`) through T006.
-  - Verify: Use the review-changes skill. Exercise a complete seeded game on Hyprland and check the board against the reference, including selection, colors, keyboard reachability, and a narrow tile. Check the engine validation and per-task test coverage; fix small findings and add tasks for larger ones.
+- Next: T007
+- Last done: M1-review (`ca7b92d386`)
+- Last review: `ca7b92d386`
 
 ## M2 — Resume, refill, and get a hint
 
