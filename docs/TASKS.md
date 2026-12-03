@@ -4,10 +4,10 @@ Spec: [SPEC.md](SPEC.md) · Agent guide: [AGENTS.md](../AGENTS.md)
 
 ## Status
 
-- Next: T004
-- Last done: T003 (`ace647ec78`)
+- Next: T005
+- Last done: T004 (`c581066018`)
 - Last review: none
-- Notes for the next session: `sudoku.game.Game` owns entries, selection, and undo history without GTK. `_PlayView` routes board and keypad input to it; Resume keeps the same game object.
+- Notes for the next session: `Game.enter`, `Game.clear`, and `Game.undo` return cells to redraw, including peers affected by candidate changes. That result does not identify which entry changed for Check marks.
 
 ## Checked, don't redo
 
@@ -15,12 +15,6 @@ Spec: [SPEC.md](SPEC.md) · Agent guide: [AGENTS.md](../AGENTS.md)
 - The packaged HoDoKu worker runs without a display. The flake re-rates and regenerates the launch pack.
 
 ## M1 — Play a complete game from the launch pack
-
-- [ ] T004 — Edit candidates without losing eliminations
-  - Spec: Playing a puzzle → Board and input, Manual notes and Auto Candidate, Visual direction · Depends on: T003
-  - Files: `src/sudoku/`, `tests/`
-  - Change: Add the mode switch and Tab shortcut, fixed candidate slots, candidate-aware Clear, two note layers, peer updates, and Undo of candidate edits and entry side effects.
-  - Done when: Mode and Auto switches preserve the intended state; filling hides candidates; automatic exclusions survive temporary illegality; clearing a digit restores legal automatic candidates without recreating manual notes. Ctrl+Z restores notes lost by an undone move. Side controls are reachable by keyboard.
 
 - [ ] T005 — Verify entries and recognize a solved board
   - Spec: Playing a puzzle → Check, reset, and completion, Visual direction · Depends on: T003
