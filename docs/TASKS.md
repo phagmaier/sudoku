@@ -4,18 +4,11 @@ Spec: [SPEC.md](SPEC.md) · Agent guide: [AGENTS.md](../AGENTS.md)
 
 ## Status
 
-- Next: T006
-- Last done: T005 (`fd52995b3d`)
+- Next: M1-review
+- Last done: T006 (`a109fb6c60`)
 - Last review: none
-- Notes for the next session: `Session.active` hides a solved `Game` while the play view still holds it. Reset the same game to make it resumable again without drawing from the queue.
 
 ## M1 — Play a complete game from the launch pack
-
-- [ ] T006 — Restart the current puzzle
-  - Spec: Playing a puzzle → Check, reset, and completion · Depends on: T004, T005
-  - Files: `src/sudoku/`, `tests/`
-  - Change: Add the Reset action and confirmation on active and solved boards.
-  - Done when: Cancel preserves the board; confirming retains the puzzle and Auto Candidate preference but clears play state and undo history. Reset on a solved puzzle makes it resumable again and does not consume a new puzzle.
 
 - [ ] M1-review — Review the playable loop
   - Range: Initial planning baseline (`26c53b552e`) through T006.
