@@ -1,4 +1,5 @@
 import sys
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import gi
@@ -77,6 +78,18 @@ def _button(label: str, **properties) -> Gtk.Button:
     button = Gtk.Button(label=label, **properties)
     button.add_css_class("sudoku-key")
     return button
+
+
+def _confirm(parent: Gtk.Window, message: str, detail: str, action: str, confirmed: Callable[[], None]) -> None:
+    def finish(dialog: Gtk.AlertDialog, result: Gio.AsyncResult) -> None:
+        if dialog.choose_finish(result) == 1:
+            confirmed()
+
+    dialog = Gtk.AlertDialog(
+        message=message, detail=detail, buttons=["Cancel", action],
+        cancel_button=0, default_button=0, modal=True,
+    )
+    dialog.choose(parent, None, finish)
 
 
 _DIGIT_LABELS = ("", *(str(digit) for digit in range(1, 10)))
@@ -180,8 +193,8 @@ class _PlayView(Gtk.Box):
         title = Gtk.Label(label=game.puzzle.difficulty, xalign=0)
         title.add_css_class("tier-title")
         controls.append(title)
-        self._panel = Gtk.Stack()
-        edit_controls = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self._panel = Gtk.Stack(vhomogeneous=False)
+        self._edit_controls = edit_controls = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         self._panel.add_child(edit_controls)
         controls.append(self._panel)
         modes = Gtk.Box(homogeneous=True, css_classes=["linked"])
@@ -228,11 +241,14 @@ class _PlayView(Gtk.Box):
         self._solved_panel.append(Gtk.Label(
             label="Puzzle solved", xalign=0, accessible_role=Gtk.AccessibleRole.STATUS,
         ))
-        self._solved_home = _button("Home", focus_on_click=False)
-        home = _button("Home", focus_on_click=False)
-        for pane, button in ((edit_controls, home), (self._solved_panel, self._solved_home)):
-            button.connect("clicked", lambda _: show_home())
-            pane.append(button)
+        actions = _grid(8)
+        self._home_button = _button("Home", focus_on_click=False)
+        self._home_button.connect("clicked", lambda _: show_home())
+        actions.attach(self._home_button, 0, 0, 1, 1)
+        reset = _button("Reset", focus_on_click=False)
+        reset.connect("clicked", self._request_reset)
+        actions.attach(reset, 1, 0, 1, 1)
+        controls.append(actions)
         self._panel.add_child(self._solved_panel)
         if game.solved:
             self._panel.set_visible_child(self._solved_panel)
@@ -261,17 +277,17 @@ class _PlayView(Gtk.Box):
             for cell in PEERS[selected]:
                 self._cells[cell].remove_css_class("peer")
 
-    def _selection_changed(self, previous: int) -> None:
+    def _show_selection(self, previous: int) -> None:
         selected = self._game.selected
         if selected != previous:
             self._highlight(previous, False)
             self._highlight(selected, True)
-            self.get_ancestor(Gtk.Viewport).scroll_to(self._cells[selected], None)
+        self.get_ancestor(Gtk.Viewport).scroll_to(self._cells[selected], None)
 
     def _pick_cell(self, _button: Gtk.Button, cell: int) -> None:
         previous = self._game.selected
         self._game.select(cell)
-        self._selection_changed(previous)
+        self._show_selection(previous)
         self.focus_board()
 
     def _set_mode(self, button: Gtk.ToggleButton, candidate: bool) -> None:
@@ -293,16 +309,31 @@ class _PlayView(Gtk.Box):
         self._check_status.set_label(message)
         self._check_status.set_visible(bool(message))
 
-    def _board_changed(self, cells: tuple[int, ...]) -> None:
+    def _board_changed(self, cells: Sequence[int]) -> None:
         if cells:
             for cell in cells:
                 self._show_cell(cell)
             self._undo_button.set_sensitive(self._game.can_undo)
             if self._game.solved:
                 self._panel.set_visible_child(self._solved_panel)
-                self._solved_home.add_tick_callback(self._focus_solved_home)
+                self._home_button.add_tick_callback(self._focus_solved_home)
             else:
                 self._update_check_status()
+
+    def _request_reset(self, _button: Gtk.Button) -> None:
+        _confirm(
+            self.get_root(), "Reset this puzzle?",
+            "Your entries and candidate changes will be lost.", "Reset", self._reset,
+        )
+
+    def _reset(self) -> None:
+        previous = self._game.selected
+        self._game.reset()
+        self._panel.set_visible_child(self._edit_controls)
+        self._modes[0].set_active(True)
+        self._board_changed(range(len(self._cells)))
+        self.focus_board()
+        self._show_selection(previous)
 
     @staticmethod
     def _focus_solved_home(button: Gtk.Button, _clock: Gdk.FrameClock) -> bool:
@@ -342,7 +373,7 @@ class _PlayView(Gtk.Box):
         elif keyval in _ARROWS:
             previous = self._game.selected
             self._game.move(*_ARROWS[keyval])
-            self._selection_changed(previous)
+            self._show_selection(previous)
         elif keyval in (Gdk.KEY_BackSpace, Gdk.KEY_Delete, Gdk.KEY_KP_Delete):
             self._clear()
         elif keyval in (Gdk.KEY_Tab, Gdk.KEY_KP_Tab):
@@ -400,17 +431,10 @@ class _SudokuWindow(Gtk.ApplicationWindow):
         if self._session.active is None:
             self._start(tier)
             return
-        dialog = Gtk.AlertDialog(
-            message=f"Start a new {tier} puzzle?",
-            detail="This will replace your unfinished puzzle.",
-            buttons=["Cancel", "Start new puzzle"],
-            cancel_button=0, default_button=0, modal=True,
+        _confirm(
+            self, f"Start a new {tier} puzzle?", "This will replace your unfinished puzzle.",
+            "Start new puzzle", lambda: self._start(tier, replace=True),
         )
-        dialog.choose(self, None, self._confirm_replacement, tier)
-
-    def _confirm_replacement(self, dialog: Gtk.AlertDialog, result: Gio.AsyncResult, tier: Difficulty) -> None:
-        if dialog.choose_finish(result) == 1:
-            self._start(tier, replace=True)
 
     def _start(self, tier: Difficulty, *, replace: bool = False) -> None:
         if (game := self._session.start(tier, replace=replace)) is not None:

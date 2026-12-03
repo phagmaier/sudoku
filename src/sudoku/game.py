@@ -30,15 +30,21 @@ class _CandidateEdit:
 class Game:
     def __init__(self, puzzle: Puzzle):
         self.puzzle = puzzle
-        self.selected = puzzle.givens.index("0")
-        self.candidate_mode = False
         self.auto_candidates = True
-        self._digits = list(map(int, puzzle.givens))
-        self._manual_notes = [0] * 81
-        self._exclusions = [0] * 81
         self._history: list[_EntryEdit | _CandidateEdit] = []
         self._check_marks: dict[int, bool] = {}
-        self.check_result: CheckResult | None = None
+        self.check_result: CheckResult | None
+        self.reset()
+
+    def reset(self) -> None:
+        givens = self.puzzle.givens
+        self.selected = givens.index("0")
+        self.candidate_mode = False
+        self._digits = list(map(int, givens))
+        self._manual_notes = [0] * 81
+        self._exclusions = [0] * 81
+        self._history.clear()
+        self.clear_check()
         self._solved = False
 
     @property

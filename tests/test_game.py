@@ -215,6 +215,49 @@ class GameTests(unittest.TestCase):
         self.assertIsNone(game.entry_correctness(0))
         self.assertIsNone(game.check_result)
 
+    def test_reset_active_puzzle_clears_play_state_but_keeps_auto_candidate_setting(self):
+        game = self.session.start(Difficulty.HARD)
+        game.candidate_mode = True
+        game.enter(8)
+        game.auto_candidates = False
+        game.enter(4)
+        game.select(1)
+        game.candidate_mode = False
+        game.enter(8)
+        game.check()
+        game.candidate_mode = True
+
+        game.reset()
+
+        self.assertIs(self.session.active, game)
+        self.assertEqual("".join(str(game.digit(cell)) for cell in range(81)), self.puzzles[0].givens)
+        self.assertEqual(game.selected, 0)
+        self.assertFalse(game.candidate_mode)
+        self.assertFalse(game.auto_candidates)
+        self.assertEqual(game.candidate_mask(0), 0)
+        self.assertIsNone(game.entry_correctness(1))
+        self.assertIsNone(game.check_result)
+        self.assertFalse(game.can_undo)
+        game.auto_candidates = True
+        self.assertEqual(game.candidate_mask(0), 0b11001001)
+
+    def test_reset_solved_puzzle_makes_it_resumable_without_consuming_another_grid(self):
+        game = self.session.start(Difficulty.HARD)
+        for cell, digit in enumerate(game.puzzle.solution):
+            if not game.is_given(cell):
+                game.select(cell)
+                game.enter(int(digit))
+        self.assertIsNone(self.session.active)
+
+        game.reset()
+
+        self.assertIs(self.session.active, game)
+        self.assertEqual("".join(str(game.digit(cell)) for cell in range(81)), self.puzzles[0].givens)
+        self.assertFalse(game.can_undo)
+        game.enter(7)
+        self.assertEqual(game.digit(0), 7)
+        self.assertEqual(self.session.start(Difficulty.HARD, replace=True).puzzle, self.puzzles[1])
+
     def test_only_a_full_correct_board_stops_editing_and_leaves_resume(self):
         game = self.session.start(Difficulty.HARD)
         for cell, digit in enumerate(game.puzzle.solution):
