@@ -4,18 +4,11 @@ Spec: [SPEC.md](SPEC.md) · Agent guide: [AGENTS.md](../AGENTS.md)
 
 ## Status
 
-- Next: T015
-- Last done: T014 (`0ed1a8a6a4`)
+- Next: T016
+- Last done: T015 (`aa4c682dfd`)
 - Last review: `b044187350`
 
 ## M4 — Responsive play
-
-- [ ] T015 — Locate the delay in packaged Wayland play
-  - Spec: Responsiveness; Verification.
-  - Files: `src/sudoku/app.py`, `src/sudoku/game.py`, `src/sudoku/storage.py`, `AGENTS.md` (Wayland check commands).
-  - Problem: In manual practice, the desktop app felt less responsive and smooth than the player's usual browser Sudoku. No timing or cause has been established.
-  - Change: Use a disposable save and a repeatable short input sequence. Measure selection by click and arrow, digit and candidate changes, clear, and Undo with Auto Candidate on, idle and during refill. Briefly check held arrows and a narrow tile. Separate input handling, save/serialization, and rendering/presentation in the measurements; GTK callbacks that complete are not proof that the frame is visible. Synchronous saves and board updates are leads, not conclusions.
-  - Done when: the task handoff contains the repeatable scenario, refresh rate, baseline median and p95 by action, and the measured bottleneck or the specific remaining uncertainty. Update T016 with the evidence and a scoped fix; split it only if the measurements show independent causes. If the build already meets the target and the delay is not reproduced, record what was ruled out and the smallest useful follow-up instead of guessing at a fix.
 
 - [ ] T016 — Remove the measured delay from board input
   - Spec: Responsiveness; Home and resume; Verification. Depends on: T015.
