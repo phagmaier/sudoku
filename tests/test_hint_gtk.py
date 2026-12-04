@@ -52,7 +52,7 @@ class HintGtkTests(unittest.TestCase):
                 sleep(0.01)
 
     def visible_status(self, text):
-        return any(isinstance(widget, self.Gtk.Label) and widget.get_visible()
+        return any(isinstance(widget, self.Gtk.Label) and widget.get_mapped()
                    and widget.get_label() == text for widget in _widgets(self.view))
 
     def assert_empty_highlight(self, cell):
@@ -101,6 +101,50 @@ class HintGtkTests(unittest.TestCase):
         self.assertEqual(self.game.snapshot(), snapshot)
         self.assertIsNone(self.game.entry_correctness(0))
         self.assertIsNone(self.game.check_result)
+
+    def test_check_feedback_leaves_play_geometry_unchanged(self):
+        self.window.set_default_size(790, 590)
+        self.show_game(Engine("/missing-worker"))
+        self.wait_for(lambda: self.view._board.get_width() > 0)
+
+        def geometry_after(action):
+            painted = []
+            clock = self.window.get_frame_clock()
+            handler = clock.connect("after-paint", lambda _: painted.append(True))
+            try:
+                action()
+                self.view.queue_draw()
+                self.wait_for(lambda: painted)
+            finally:
+                clock.disconnect(handler)
+            bounds = []
+            for widget in (self.view._board, self.button("Check"), self.button("Home"), self.button("Reset")):
+                valid, rect = widget.compute_bounds(self.window)
+                self.assertTrue(valid)
+                bounds.append((rect.get_x(), rect.get_y(), rect.get_width(), rect.get_height()))
+            return bounds
+
+        initial = geometry_after(lambda: None)
+        for digit, message in (
+            (None, "No entries to check."),
+            ("7", "All entries are correct so far."),
+            ("2", "Some entries are incorrect."),
+        ):
+            with self.subTest(message=message):
+                if digit is not None:
+                    self.assertEqual(geometry_after(lambda: self.click(digit)), initial)
+                    self.assertFalse(self.visible_status(previous_message))
+                self.assertEqual(geometry_after(lambda: self.click("Check")), initial)
+                self.assertTrue(self.visible_status(message))
+            previous_message = message
+
+        self.click("Hint")
+        hint_message = "Try Check before asking for a hint."
+        self.wait_for(lambda: self.visible_status(hint_message))
+        self.assertEqual(geometry_after(lambda: None), initial)
+        self.assertEqual(geometry_after(lambda: self.click("Check")), initial)
+        self.assertFalse(self.visible_status(hint_message))
+        self.assertTrue(self.visible_status(previous_message))
 
     def test_no_hint_leaves_selection_unchanged(self):
         self.show_game(self.worker("print('T\\tNAKED_SINGLE\\nDONE')"))

@@ -99,7 +99,6 @@ def _confirm(parent: Gtk.Window, message: str, detail: str, action: str, confirm
 _DIGIT_LABELS = ("", *(str(digit) for digit in range(1, 10)))
 _ENTRY_STYLES = ("entry-incorrect", "entry-correct")
 _CHECK_MESSAGES = {
-    None: "",
     CheckResult.NO_ENTRIES: "No entries to check.",
     CheckResult.ALL_CORRECT: "All entries are correct so far.",
     CheckResult.INCORRECT_ENTRIES: "Some entries are incorrect.",
@@ -109,6 +108,18 @@ _HINT_MESSAGES = {
     HintUnavailable.WRONG_ENTRIES: "Try Check before asking for a hint.",
     None: "Could not find a hint. Try again.",
 }
+_HINT_PENDING = "Finding a hint…"
+
+
+def _status_stack(*messages: str) -> Gtk.Stack:
+    stack = Gtk.Stack(hhomogeneous=True, vhomogeneous=True)
+    stack.add_named(Gtk.Box(), "")
+    for message in messages:
+        stack.add_named(Gtk.Label(
+            label=message, xalign=0, valign=Gtk.Align.START,
+            wrap=True, max_width_chars=22, accessible_role=Gtk.AccessibleRole.STATUS,
+        ), message)
+    return stack
 
 
 class _Cell(Gtk.Button):
@@ -253,15 +264,13 @@ class _PlayView(Gtk.Box):
         self._hint_button.connect("clicked", self._request_hint)
         help_actions.attach(self._hint_button, 1, 0, 1, 1)
         self._hint_help.append(help_actions)
-        self._check_status = Gtk.Label(
-            xalign=0, wrap=True, max_width_chars=22, accessible_role=Gtk.AccessibleRole.STATUS,
-        )
+        self._check_status = _status_stack(*_CHECK_MESSAGES.values())
+        self._hint_status = _status_stack(_HINT_PENDING, *_HINT_MESSAGES.values())
+        feedback = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        feedback.append(self._check_status)
+        feedback.append(self._hint_status)
+        self._hint_help.append(feedback)
         edit_controls.append(self._hint_help)
-        self._hint_status = Gtk.Label(
-            visible=False, xalign=0, wrap=True, max_width_chars=22, accessible_role=Gtk.AccessibleRole.STATUS,
-        )
-        self._hint_help.append(self._hint_status)
-        edit_controls.append(self._check_status)
         self._solved_panel = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL, spacing=10, valign=Gtk.Align.START,
         )
@@ -296,7 +305,7 @@ class _PlayView(Gtk.Box):
     def scroll_target(self, focus: Gtk.Widget) -> Gtk.Widget:
         if focus is self._board:
             return self._cells[self._game.selected]
-        if focus is self._hint_button and self._hint_status.get_visible():
+        if focus is self._hint_button and self._hint_status.get_visible_child_name():
             return self._hint_help
         if focus is self._home_button and self._game.solved:
             return self._controls
@@ -352,13 +361,10 @@ class _PlayView(Gtk.Box):
         self._update_check_status()
 
     def _update_check_status(self) -> None:
-        message = _CHECK_MESSAGES[self._game.check_result]
-        self._check_status.set_label(message)
-        self._check_status.set_visible(bool(message))
+        self._check_status.set_visible_child_name(_CHECK_MESSAGES.get(self._game.check_result, ""))
 
     def _set_hint_status(self, message: str) -> None:
-        self._hint_status.set_label(message)
-        self._hint_status.set_visible(bool(message))
+        self._hint_status.set_visible_child_name(message)
         if message and self._hint_button.has_focus():
             self._queue_focus_scroll()
 
@@ -366,7 +372,7 @@ class _PlayView(Gtk.Box):
         if self._hint_request is not None:
             self._hint_request.set()
             self._hint_request = None
-        if self._hint_status.get_visible():
+        if self._hint_status.get_visible_child_name():
             self._set_hint_status("")
 
     def _request_hint(self, _button: Gtk.Button) -> None:
@@ -374,7 +380,7 @@ class _PlayView(Gtk.Box):
             return
         board, exclusions = self._game.hint_snapshot()
         cancel = self._hint_request = Event()
-        self._set_hint_status("Finding a hint…")
+        self._set_hint_status(_HINT_PENDING)
         Thread(
             target=self._find_hint, args=(self._game.puzzle, board, exclusions, cancel),
             name="sudoku-hint",
