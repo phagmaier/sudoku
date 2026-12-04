@@ -1,7 +1,9 @@
 import generator.SudokuGenerator;
 import generator.SudokuGeneratorFactory;
 import java.lang.reflect.Field;
+import java.util.Comparator;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Random;
 import java.util.StringJoiner;
 import solver.SudokuSolver;
@@ -86,21 +88,54 @@ public final class HodokuWorker {
     }
 
     private static void hint(SudokuSolver solver, Sudoku2 grid, String exclusions) {
-        var single = solver.getHint(grid, true);
-        if (single != null) {
-            printStep(solver, grid, single);
+        if (grid.isSolved()) {
             return;
         }
-        SolutionStep step;
-        while ((step = solver.getHint(grid, false)) != null
-                && step.getType() != SolutionType.GIVE_UP && step.getType() != SolutionType.INCOMPLETE) {
-            boolean allEliminationsHidden = !exclusions.isEmpty() && step.getCandidatesToDelete().stream()
-                    .filter(candidate -> grid.isCandidate(candidate.getIndex(), candidate.getValue()))
-                    .allMatch(candidate -> isExcluded(exclusions, candidate));
-            if (!printStep(solver, grid, step) || !allEliminationsHidden) {
+        var finder = solver.getStepFinder();
+        finder.setSudoku(grid);
+        SolutionStep elimination = null;
+        for (StepConfig config : Options.getInstance().solverSteps) {
+            var type = config.getType();
+            if (!config.isEnabled() || type == SolutionType.GIVE_UP || type == SolutionType.INCOMPLETE) {
+                continue;
+            }
+            var step = switch (type) {
+                case FORCING_CHAIN -> forcingHint(finder.getAllForcingChains(grid), grid, exclusions);
+                case FORCING_NET -> forcingHint(finder.getAllForcingNets(grid), grid, exclusions);
+                default -> finder.getStep(type);
+            };
+            if (step == null) {
+                continue;
+            }
+            if (isPlacement(step)) {
+                printStep(solver, grid, step);
                 return;
             }
+            if (elimination == null && hasVisibleElimination(step, grid, exclusions)) {
+                elimination = step;
+            }
         }
+        if (elimination != null) {
+            printStep(solver, grid, elimination);
+        }
+    }
+
+    private static SolutionStep forcingHint(List<SolutionStep> steps, Sudoku2 grid, String exclusions) {
+        return steps.stream().filter(HodokuWorker::isPlacement)
+                .min(Comparator.comparingInt(SolutionStep::getChainLength))
+                .orElseGet(() -> steps.stream()
+                        .filter(step -> hasVisibleElimination(step, grid, exclusions))
+                        .findFirst().orElse(null));
+    }
+
+    private static boolean isPlacement(SolutionStep step) {
+        return step.getCandidatesToDelete().isEmpty() && !step.getValues().isEmpty();
+    }
+
+    private static boolean hasVisibleElimination(SolutionStep step, Sudoku2 grid, String exclusions) {
+        return step.getCandidatesToDelete().stream().anyMatch(candidate ->
+                grid.isCandidate(candidate.getIndex(), candidate.getValue())
+                && (exclusions.isEmpty() || !isExcluded(exclusions, candidate)));
     }
 
     private static boolean isExcluded(String exclusions, Candidate candidate) {
@@ -133,7 +168,7 @@ public final class HodokuWorker {
         return true;
     }
 
-    private static boolean printStep(SudokuSolver solver, Sudoku2 grid, SolutionStep step) {
+    private static void printStep(SudokuSolver solver, Sudoku2 grid, SolutionStep step) {
         int[] before = grid.getValues().clone();
         var eliminations = new StringJoiner(",");
         for (Candidate candidate : step.getCandidatesToDelete().stream().distinct().toList()) {
@@ -151,6 +186,5 @@ public final class HodokuWorker {
             }
         }
         System.out.printf("S\t%s\t%s\t%s%n", step.getType().name(), placements, eliminations);
-        return placements.length() == 0 && eliminations.length() != 0;
     }
 }

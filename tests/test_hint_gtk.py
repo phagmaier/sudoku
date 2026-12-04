@@ -11,7 +11,7 @@ from unittest.mock import patch
 from sudoku.engine import Engine
 from sudoku.game import Game
 from sudoku.pack import load_pack
-from tests.test_engine import ELIMINATION_BOARD
+from tests.test_engine import ELIMINATION_BOARD, ELIMINATION_PUZZLE
 from tests.test_refill_gtk import _widgets
 
 
@@ -69,27 +69,28 @@ class HintGtkTests(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("SUDOKU_HODOKU"), "requires the pinned HoDoKu worker")
     def test_hint_selects_an_elimination_without_editing_play(self):
+        self.game = Game(ELIMINATION_PUZZLE)
         for cell, digit in enumerate(ELIMINATION_BOARD):
             if digit != "0" and not self.game.is_given(cell):
                 self.game.select(cell)
                 self.game.enter(int(digit))
-        self.game.select(34)
+        self.game.select(57)
         self.game.candidate_mode = True
-        self.game.enter(4)
+        self.game.enter(9)
         self.game.select(0)
         self.show_game(Engine())
-        expected = json.loads(self.game.snapshot()) | {"selected": 35}
+        expected = json.loads(self.game.snapshot()) | {"selected": 59}
         masks = tuple(self.game.candidate_mask(cell) for cell in range(81))
         self.click("Hint")
-        self.wait_for(lambda: self.game.selected == 35)
+        self.wait_for(lambda: self.game.selected == 59)
         self.assertEqual(json.loads(self.game.snapshot()), expected)
         self.assertEqual(tuple(self.game.candidate_mask(cell) for cell in range(81)), masks)
-        self.assert_empty_highlight(35)
+        self.assert_empty_highlight(59)
         auto = next(widget for widget in _widgets(self.view) if isinstance(widget, self.Gtk.CheckButton))
         auto.set_active(False)
         self.click("Hint")
-        self.wait_for(lambda: self.game.selected == 34)
-        self.assert_empty_highlight(34)
+        self.wait_for(lambda: self.game.selected == 57)
+        self.assert_empty_highlight(57)
 
     def test_hint_suggests_check_without_marking_wrong_entries(self):
         self.game.enter(2)

@@ -4,14 +4,21 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from sudoku.board import DIGIT_BITS
+from sudoku.board import ALL_DIGITS, DIGIT_BITS
 from sudoku.engine import Difficulty, Engine, EngineError, HintUnavailable, Puzzle, PuzzleError, unique_solution
 from sudoku.pack import load_pack
 
 
 GIVENS = "530070000600195000098000060800060003400803001700020006060000280000419005000080079"
 SOLUTION = "534678912672195348198342567859761423426853791713924856961537284287419635345286179"
-ELIMINATION_BOARD = "080000090032500080960082000050810600621005800398624050543008060216050008879060000"
+FORCING_NET_BOARD = "080000090032500080960082000050810600621005800398624050543008060216050008879060000"
+ELIMINATION_PUZZLE = Puzzle(
+    Difficulty.IMPOSSIBLE,
+    "100007090030020008009600500005300900010080002600004000300000010040000007007000300",
+    "162857493534129678789643521475312986913586742628794135356478219241935867897261354",
+    score=0,
+)
+ELIMINATION_BOARD = ELIMINATION_PUZZLE.givens[:65] + "1" + ELIMINATION_PUZZLE.givens[66:]
 PUZZLE = Puzzle(Difficulty.HARD, GIVENS, SOLUTION, score=902)
 
 
@@ -103,15 +110,33 @@ class HintEngineTests(unittest.TestCase):
         board = puzzle.givens[:10] + "3" + puzzle.givens[11:]
         self.assertEqual(Engine().hint(puzzle, board), 46)
 
-    def test_hint_skips_excluded_moves_without_using_them_to_derive_steps(self):
+    def test_hint_prefers_forcing_placement_over_visible_elimination(self):
         puzzle = load_pack()[0]
+        board = list(FORCING_NET_BOARD)
+        for cell, digit in ((3, "1"), (9, "1"), (25, "1"), (68, "3"), (77, "1")):
+            board[cell] = digit
+        board = "".join(board)
         engine = Engine()
-        self.assertEqual(engine.hint(puzzle, ELIMINATION_BOARD), 34)
+        self.assertEqual(engine.hint(puzzle, board), 32)
         masks = [0] * 81
-        masks[34] = DIGIT_BITS[4] | DIGIT_BITS[int(puzzle.solution[34])]
-        self.assertEqual(engine.hint(puzzle, ELIMINATION_BOARD, exclusions=tuple(masks)), 35)
-        masks[35] = DIGIT_BITS[4]
-        self.assertEqual(engine.hint(puzzle, ELIMINATION_BOARD, exclusions=tuple(masks)), 32)
+        masks[32] = ALL_DIGITS
+        self.assertEqual(engine.hint(puzzle, board, exclusions=tuple(masks)), 32)
+
+    def test_hint_prefers_forcing_net_when_no_chain_places(self):
+        masks = [0] * 81
+        masks[77] = ALL_DIGITS
+        self.assertEqual(Engine().hint(load_pack()[0], FORCING_NET_BOARD, exclusions=tuple(masks)), 77)
+
+    def test_hint_skips_excluded_moves_without_using_them_to_derive_steps(self):
+        puzzle = ELIMINATION_PUZZLE
+        engine = Engine()
+        self.assertEqual(engine.hint(puzzle, ELIMINATION_BOARD), 57)
+        masks = [0] * 81
+        masks[57] = DIGIT_BITS[9]
+        self.assertEqual(engine.hint(puzzle, ELIMINATION_BOARD, exclusions=tuple(masks)), 59)
+        for cell in (59, 75, 77):
+            masks[cell] = DIGIT_BITS[9]
+        self.assertIs(engine.hint(puzzle, ELIMINATION_BOARD, exclusions=tuple(masks)), HintUnavailable.NO_STEP)
 
     def test_hint_reports_no_step_when_no_cells_remain(self):
         self.assertIs(Engine().hint(PUZZLE, SOLUTION), HintUnavailable.NO_STEP)
