@@ -10,7 +10,6 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk
 
-from sudoku.board import PEERS
 from sudoku.engine import Difficulty, Engine, EngineError, HintUnavailable, Puzzle
 from sudoku.game import CheckResult, Game
 from sudoku.pack import load_pack
@@ -37,14 +36,15 @@ _STYLE = """
         font-weight: 400;
     }
     .board .given { background: #dedede; font-weight: 700; }
-    .board .peer { background: #f8eac5; }
-    .board .given.peer { background: #d3c8af; }
+    .board .line-peer { background: #f8eac5; }
+    .board .given.line-peer { background: #d3c8af; }
     .board .selected, .board .given.selected { background: #f59d08; }
+    .board .digit-match { box-shadow: inset 0 -3px 0 #377568; }
     .board .candidate { color: #595959; font-size: 11px; font-weight: 400; }
     .board .selected .candidate { color: #151515; }
     .board .entry-correct { color: #163a76; }
     .board .entry-incorrect { color: #7c1427; }
-    .board:focus-visible .selected { outline: 2px solid #151515; outline-offset: -3px; }
+    .board:focus .selected { outline: 2px solid #151515; outline-offset: -3px; }
     .sudoku button.sudoku-key {
         color: #151515;
         background: #dedede;
@@ -132,6 +132,7 @@ class _Cell(Gtk.Button):
         self._shown_digit = -1
         self._shown_candidates = 0
         self._shown_correctness = None
+        self._matched = False
         self._digit = Gtk.Label()
         if given:
             self.add_css_class("given")
@@ -146,6 +147,15 @@ class _Cell(Gtk.Button):
             self._faces.add_child(self._notes)
             self._faces.add_child(self._digit)
             self.set_child(self._faces)
+
+    def show_match(self, digit: int) -> None:
+        matched = digit != 0 and self._shown_digit == digit
+        if matched != self._matched:
+            self._matched = matched
+            if matched:
+                self.add_css_class("digit-match")
+            else:
+                self.remove_css_class("digit-match")
 
     def display(self, digit: int, candidates: int, correct: bool | None) -> None:
         if (
@@ -209,7 +219,8 @@ class _PlayView(Gtk.Box):
             self._cells.append(button)
             self._show_cell(cell)
             boxes[row // 3 * 3 + column // 3].attach(button, column % 3, row % 3, 1, 1)
-        self._highlight(game.selected, True)
+        self._highlight_position(game.selected, True)
+        self._show_matches()
         frame = Gtk.AspectFrame(obey_child=False, xalign=1, yalign=0, hexpand=True)
         frame.set_child(self._board)
         self.append(frame)
@@ -315,22 +326,29 @@ class _PlayView(Gtk.Box):
         game = self._game
         self._cells[cell].display(game.digit(cell), game.candidate_mask(cell), game.entry_correctness(cell))
 
-    def _highlight(self, selected: int, enabled: bool) -> None:
-        button = self._cells[selected]
-        if enabled:
-            button.add_css_class("selected")
-            for cell in PEERS[selected]:
-                self._cells[cell].add_css_class("peer")
-        else:
-            button.remove_css_class("selected")
-            for cell in PEERS[selected]:
-                self._cells[cell].remove_css_class("peer")
+    def _highlight_position(self, selected: int, enabled: bool) -> None:
+        style = Gtk.Widget.add_css_class if enabled else Gtk.Widget.remove_css_class
+        style(self._cells[selected], "selected")
+        row, column = divmod(selected, 9)
+        for cell in range(row * 9, (row + 1) * 9):
+            if cell != selected:
+                style(self._cells[cell], "line-peer")
+        for cell in range(column, 81, 9):
+            if cell != selected:
+                style(self._cells[cell], "line-peer")
+
+    def _show_matches(self) -> None:
+        selected = self._game.selected
+        digit = self._game.digit(selected)
+        for cell, button in enumerate(self._cells):
+            button.show_match(digit if cell != selected else 0)
 
     def _show_selection(self, previous: int, *, save: bool = True, scroll: bool = True) -> None:
         selected = self._game.selected
         if selected != previous:
-            self._highlight(previous, False)
-            self._highlight(selected, True)
+            self._highlight_position(previous, False)
+            self._highlight_position(selected, True)
+            self._show_matches()
             if save and not self._game.solved:
                 self._save_game()
         if scroll:
@@ -414,6 +432,7 @@ class _PlayView(Gtk.Box):
             self._save_game()
             for cell in cells:
                 self._show_cell(cell)
+            self._show_matches()
             self._undo_button.set_sensitive(self._game.can_undo)
             if self._game.solved:
                 self._panel.set_visible_child(self._solved_panel)

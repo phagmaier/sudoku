@@ -55,10 +55,13 @@ class HintGtkTests(unittest.TestCase):
         return any(isinstance(widget, self.Gtk.Label) and widget.get_mapped()
                    and widget.get_label() == text for widget in _widgets(self.view))
 
+    def highlighted(self, css_class):
+        return {index for index, cell in enumerate(self.view._cells) if cell.has_css_class(css_class)}
+
     def assert_empty_highlight(self, cell):
         button = self.view._cells[cell]
-        self.assertTrue(button.has_css_class("selected"))
-        self.assertFalse(self.view._cells[0].has_css_class("selected"))
+        self.assertEqual(self.highlighted("selected"), {cell})
+        self.assertEqual(self.highlighted("digit-match"), set())
         self.assertIsInstance(button.get_child().get_visible_child(), self.Gtk.Grid)
 
     def worker(self, body):
@@ -91,6 +94,33 @@ class HintGtkTests(unittest.TestCase):
         self.click("Hint")
         self.wait_for(lambda: self.game.selected == 57)
         self.assert_empty_highlight(57)
+
+    def test_matches_follow_entries_and_undo_on_another_cell(self):
+        self.show_game(Engine("/missing-worker"))
+        cells = self.view._cells
+        self.assertEqual(self.highlighted("selected"), {0})
+        self.assertEqual(self.highlighted("line-peer"), {*range(1, 9), *range(9, 81, 9)})
+        self.assertEqual(self.highlighted("digit-match"), set())
+
+        cells[1].emit("clicked")
+        self.click("7")
+        cells[0].emit("clicked")
+        self.click("7")
+        self.click("Check")
+        self.assertEqual(self.highlighted("digit-match"), {1, 73})
+
+        self.click("8")
+        self.assertEqual(self.highlighted("digit-match"), {16, 30, 47, 71})
+        self.click("Clear")
+        self.assertEqual(self.highlighted("digit-match"), set())
+        self.click("Undo")
+        self.assertEqual(self.highlighted("digit-match"), {16, 30, 47, 71})
+
+        cells[16].emit("clicked")
+        self.assertEqual(self.highlighted("selected"), {16})
+        self.assertEqual(self.highlighted("digit-match"), {0, 30, 47, 71})
+        self.click("Undo")
+        self.assertEqual(self.highlighted("digit-match"), {30, 47, 71})
 
     def test_hint_suggests_check_without_marking_wrong_entries(self):
         self.game.enter(2)
