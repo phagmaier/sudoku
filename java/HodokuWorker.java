@@ -101,14 +101,16 @@ public final class HodokuWorker {
         finder.setSudoku(grid);
         SolutionStep elimination = null;
         var hiddenTechniques = new ArrayList<SolutionType>();
+        List<SolutionStep> forcingChains = List.of();
+        List<SolutionStep> forcingNets = List.of();
         for (StepConfig config : Options.getInstance().solverSteps) {
             var type = config.getType();
             if (!config.isEnabled() || type == SolutionType.GIVE_UP || type == SolutionType.INCOMPLETE) {
                 continue;
             }
             var step = switch (type) {
-                case FORCING_CHAIN -> forcingHint(finder.getAllForcingChains(grid), grid, exclusions);
-                case FORCING_NET -> forcingHint(finder.getAllForcingNets(grid), grid, exclusions);
+                case FORCING_CHAIN -> firstForcingStep(forcingChains = finder.getAllForcingChains(grid));
+                case FORCING_NET -> firstForcingStep(forcingNets = finder.getAllForcingNets(grid));
                 default -> finder.getStep(type);
             };
             if (step == null) {
@@ -131,7 +133,12 @@ public final class HodokuWorker {
             return;
         }
         for (var type : hiddenTechniques) {
-            for (var step : alternateSteps(finder, grid, type)) {
+            var alternatives = switch (type) {
+                case FORCING_CHAIN -> forcingChains;
+                case FORCING_NET -> forcingNets;
+                default -> alternateSteps(finder, grid, type);
+            };
+            for (var step : alternatives) {
                 if (hintTechnique(step.getType()) == type && hasVisibleElimination(step, grid, exclusions)) {
                     printStep(solver, grid, step);
                     return;
@@ -174,6 +181,8 @@ public final class HodokuWorker {
             case CONTINUOUS_NICE_LOOP, DISCONTINUOUS_NICE_LOOP, AIC -> SolutionType.NICE_LOOP;
             case GROUPED_CONTINUOUS_NICE_LOOP, GROUPED_DISCONTINUOUS_NICE_LOOP, GROUPED_AIC ->
                     SolutionType.GROUPED_NICE_LOOP;
+            case FORCING_CHAIN_CONTRADICTION, FORCING_CHAIN_VERITY -> SolutionType.FORCING_CHAIN;
+            case FORCING_NET_CONTRADICTION, FORCING_NET_VERITY -> SolutionType.FORCING_NET;
             default -> type;
         };
     }
@@ -204,12 +213,10 @@ public final class HodokuWorker {
         }
     }
 
-    private static SolutionStep forcingHint(List<SolutionStep> steps, Sudoku2 grid, String exclusions) {
+    private static SolutionStep firstForcingStep(List<SolutionStep> steps) {
         return steps.stream().filter(HodokuWorker::isPlacement)
                 .min(Comparator.comparingInt(SolutionStep::getChainLength))
-                .orElseGet(() -> steps.stream()
-                        .filter(step -> hasVisibleElimination(step, grid, exclusions))
-                        .findFirst().orElse(null));
+                .orElse(steps.isEmpty() ? null : steps.getFirst());
     }
 
     private static boolean isPlacement(SolutionStep step) {

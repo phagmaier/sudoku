@@ -157,5 +157,23 @@ class HintEngineTests(unittest.TestCase):
         self.assertEqual(engine.hint(puzzle, givens), 31)
         self.assertEqual(engine.hint(puzzle, givens, exclusions=tuple(masks)), 40)
 
+    def test_hint_prefers_first_forcing_net_elimination_over_alternate_chain(self):
+        givens = "000020940000000000036180000060000810540010000000506000007000006050800470800000002"
+        board = "000620940000000000036180007060000815540018000000506004007000086650800470800060002"
+        puzzle = Puzzle(Difficulty.IMPOSSIBLE, givens, unique_solution(givens), score=0)
+        masks = [0] * 81
+        for digit, cells in (
+            (1, (2, 9, 54)),
+            (2, (15, 16, 18, 46, 47)),
+            (3, (47,)),
+            (4, (77,)),
+            (5, (15, 16, 23)),
+            (7, (9,)),
+            (9, (46, 47)),
+        ):
+            for cell in cells:
+                masks[cell] |= DIGIT_BITS[digit]
+        self.assertEqual(Engine().hint(puzzle, board, exclusions=tuple(masks)), 1)
+
     def test_hint_reports_no_step_when_no_cells_remain(self):
         self.assertIs(Engine().hint(PUZZLE, SOLUTION), HintUnavailable.NO_STEP)
