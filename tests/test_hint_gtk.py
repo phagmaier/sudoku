@@ -99,10 +99,11 @@ class HintGtkTests(unittest.TestCase):
         self.show_game(Engine("/missing-worker"))
         cells = self.view._cells
         self.assertEqual(self.highlighted("selected"), {0})
-        self.assertEqual(self.highlighted("line-peer"), {*range(1, 9), *range(9, 81, 9)})
+        self.assertEqual(self.highlighted("unit-peer"), {*range(1, 9), *range(9, 81, 9), 10, 11, 19, 20})
         self.assertEqual(self.highlighted("digit-match"), set())
 
         cells[1].emit("clicked")
+        self.assertEqual(self.highlighted("unit-peer"), {0, *range(2, 9), *range(10, 81, 9), 9, 11, 18, 20})
         self.click("7")
         cells[0].emit("clicked")
         self.click("7")
@@ -118,6 +119,7 @@ class HintGtkTests(unittest.TestCase):
 
         cells[16].emit("clicked")
         self.assertEqual(self.highlighted("selected"), {16})
+        self.assertEqual(self.highlighted("unit-peer"), {*range(9, 16), 17, 7, *range(25, 81, 9), 6, 8, 24, 26})
         self.assertEqual(self.highlighted("digit-match"), {0, 30, 47, 71})
         self.click("Undo")
         self.assertEqual(self.highlighted("digit-match"), {30, 47, 71})

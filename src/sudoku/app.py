@@ -7,9 +7,11 @@ from threading import Event, Lock, Thread
 import gi
 
 gi.require_version("Gdk", "4.0")
+gi.require_version("Gsk", "4.0")
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gdk, Gio, GLib, Gtk
+from gi.repository import Gdk, Gio, GLib, Gsk, Gtk
 
+from sudoku.board import PEERS
 from sudoku.engine import Difficulty, Engine, EngineError, HintUnavailable, Puzzle
 from sudoku.game import CheckResult, Game
 from sudoku.pack import load_pack
@@ -36,14 +38,13 @@ _STYLE = """
         font-weight: 400;
     }
     .board .given { background: #dedede; font-weight: 700; }
-    .board .line-peer { background: #f8eac5; }
-    .board .given.line-peer { background: #d3c8af; }
+    .board .unit-peer { background: #f8eac5; }
+    .board .given.unit-peer { background: #d3c8af; }
     .board .selected, .board .given.selected { background: #f59d08; }
     .board .digit-match { box-shadow: inset 0 -3px 0 #377568; }
     .board .candidate { color: #595959; font-size: 11px; font-weight: 400; }
     .board .selected .candidate { color: #151515; }
-    .board .entry-correct { color: #163a76; }
-    .board .entry-incorrect { color: #7c1427; }
+    .board .entry-correct { color: #2259bd; font-weight: 700; }
     .board:focus .selected { outline: 2px solid #151515; outline-offset: -3px; }
     .sudoku button.sudoku-key {
         color: #151515;
@@ -97,7 +98,9 @@ def _confirm(parent: Gtk.Window, message: str, detail: str, action: str, confirm
 
 
 _DIGIT_LABELS = ("", *(str(digit) for digit in range(1, 10)))
-_ENTRY_STYLES = ("entry-incorrect", "entry-correct")
+_INCORRECT_SLASH_COLOR = Gdk.RGBA()
+_INCORRECT_SLASH_COLOR.parse("#e3243d")
+_INCORRECT_SLASH_STROKE = Gsk.Stroke.new(1.5)
 _CHECK_MESSAGES = {
     CheckResult.NO_ENTRIES: "No entries to check.",
     CheckResult.ALL_CORRECT: "All entries are correct so far.",
@@ -148,6 +151,14 @@ class _Cell(Gtk.Button):
             self._faces.add_child(self._digit)
             self.set_child(self._faces)
 
+    def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:
+        Gtk.Button.do_snapshot(self, snapshot)
+        if self._shown_correctness is False:
+            slash = Gsk.PathBuilder.new()
+            slash.move_to(1, self.get_height() - 1)
+            slash.line_to(self.get_width() - 1, 1)
+            snapshot.append_stroke(slash.to_path(), _INCORRECT_SLASH_STROKE, _INCORRECT_SLASH_COLOR)
+
     def show_match(self, digit: int) -> None:
         matched = digit != 0 and self._shown_digit == digit
         if matched != self._matched:
@@ -176,10 +187,12 @@ class _Cell(Gtk.Button):
             changed ^= bit
         self._shown_candidates = candidates
         if correct is not self._shown_correctness:
-            if self._shown_correctness is not None:
-                self._digit.remove_css_class(_ENTRY_STYLES[self._shown_correctness])
-            if correct is not None:
-                self._digit.add_css_class(_ENTRY_STYLES[correct])
+            if self._shown_correctness is True:
+                self._digit.remove_css_class("entry-correct")
+            if correct is True:
+                self._digit.add_css_class("entry-correct")
+            if correct is False or self._shown_correctness is False:
+                self.queue_draw()
             self._shown_correctness = correct
         if digit:
             value = f"given {digit}" if self._given else str(digit)
@@ -329,13 +342,8 @@ class _PlayView(Gtk.Box):
     def _highlight_position(self, selected: int, enabled: bool) -> None:
         style = Gtk.Widget.add_css_class if enabled else Gtk.Widget.remove_css_class
         style(self._cells[selected], "selected")
-        row, column = divmod(selected, 9)
-        for cell in range(row * 9, (row + 1) * 9):
-            if cell != selected:
-                style(self._cells[cell], "line-peer")
-        for cell in range(column, 81, 9):
-            if cell != selected:
-                style(self._cells[cell], "line-peer")
+        for cell in PEERS[selected]:
+            style(self._cells[cell], "unit-peer")
 
     def _show_matches(self) -> None:
         selected = self._game.selected
