@@ -24,3 +24,4 @@ An offline classic Sudoku desktop app for NixOS/Hyprland. Behavior and acceptanc
 ## Gotchas
 
 - On Lua-configured Hyprland, switch workspaces with `hyprctl dispatch 'hl.dsp.focus({workspace="name:sudoku-qa"})'`. If the instance is not in the environment, select it with `hyprctl -i` from `hyprctl instances -j`.
+- For packaged worker fixtures, run `nix develop -c env GDK_BACKEND=wayland SUDOKU_HODOKU=/path/to/fixture XDG_STATE_HOME=/path/to/temp-state ./result/bin/.sudoku-wrapped`. The public `bin/sudoku` wrapper overrides `SUDOKU_HODOKU`.
