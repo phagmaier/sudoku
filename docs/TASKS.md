@@ -4,18 +4,17 @@ Spec: [SPEC.md](SPEC.md) · Agent guide: [AGENTS.md](../AGENTS.md)
 
 ## Status
 
-- Next: T016
-- Last done: T015 (`aa4c682dfd`)
+- Next: T016b
+- Last done: T016 (`50a44de283`)
 - Last review: `b044187350`
 
 ## M4 — Responsive play
 
-- [ ] T016 — Remove the measured delay from board input
-  - Spec: Responsiveness; Home and resume; Verification. Depends on: T015.
-  - Files: `src/sudoku/app.py`, `src/sudoku/refill.py`, `src/sudoku/storage.py`, and their focused tests.
-  - Evidence: [Packaged Wayland baseline and recipe](research/wayland-input-latency.md). At 60 Hz, every measured action missed 33.33 ms. Main-thread SQLite commits dominate input saves; refill enqueue on the same thread also stalls dispatch. Serialization and board updates are not the first target.
-  - Change: Move those durable writes off the GTK thread with ordered persistence and safe handoffs; keep Home/quit/Resume, failed-save retry, and atomic puzzle activation/consumption intact. Keep generation off-thread and GTK calls on-thread. Do not weaken SQLite durability to meet the timing target.
-  - Done when: the same packaged disk-backed sequence shows improved feedback and meets the two-refresh target, idle and during refill. Also send a click during an accepted refill enqueue and verify the enqueue no longer blocks its dispatch. Held arrows and rapid edits do not lose or reorder input. Verify last-action Resume after Home and quit, failed-save retry, and puzzle activation/consumption consistency. If a presentation tail remains after removing the measured I/O stalls, measure its stage before changing rendering or layout.
+- [ ] T016b — Eliminate the remaining presentation tail
+  - Spec: Responsiveness; Verification. Depends on: T016.
+  - Evidence and recipe: [Packaged Wayland input latency](research/wayland-input-latency.md#after-t016-sqlite-writes-off-gtk). GTK dispatch and writes are no longer coupled. At 60 Hz, 127/140 idle and 87/98 refill actions met the two-refresh target. Late refill frames spent a median 29.41 ms after `wl_surface.commit`, with additional frame scheduling delay before commit.
+  - Change: Isolate the remaining pre-commit and post-commit delays before changing rendering or layout. Compare just-opened and steady-state runs; distinguish client frame scheduling, GPU buffer readiness, and compositor scheduling. Keep SQLite durability and the measurement endpoints unchanged.
+  - Done when: the same packaged disk-backed sequence shows at least 95% of measured actions within two refreshes both idle and during refill. Confirm resulting changes preserve the accepted-enqueue click, held arrows, rapid edits, and Resume behavior.
 
 - [ ] M4-review — Review responsiveness and regression risk
   - Range: Last review through HEAD. Check that the timing compares equivalent builds and that the fix preserves gameplay, save behavior, and worker isolation. Retain the measurement recipe and result for M5.
