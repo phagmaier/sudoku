@@ -103,8 +103,10 @@ def _queue_sizes(db: sqlite3.Connection) -> dict[Difficulty, int]:
     )}
 
 
-def _import_seeds(db: sqlite3.Connection, puzzles: Iterable[Puzzle]) -> None:
+def _import_seeds(db: sqlite3.Connection, puzzles: Iterable[Puzzle]) -> set[str]:
+    seeds = set()
     for puzzle in puzzles:
+        seeds.add(puzzle.givens)
         metadata = (puzzle.difficulty, puzzle.solution, puzzle.score)
         saved = db.execute(
             "SELECT difficulty, solution, score FROM puzzles WHERE givens = ?", (puzzle.givens,),
@@ -116,6 +118,7 @@ def _import_seeds(db: sqlite3.Connection, puzzles: Iterable[Puzzle]) -> None:
             )
         elif saved != metadata:
             raise ValueError("stored seed does not match the launch pack")
+    return seeds
 
 
 class Session:
@@ -129,7 +132,10 @@ class Session:
             if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                 raise ValueError("damaged state database")
             self._current = _load_game(db)
-            _import_seeds(db, puzzles)
+            seeds = _import_seeds(db, puzzles)
+            for row in db.execute("SELECT givens, difficulty, solution, score FROM puzzles WHERE consumed = 0"):
+                if row[0] not in seeds:
+                    _puzzle(*row)
             self._queued = _queue_sizes(db)
 
     @property

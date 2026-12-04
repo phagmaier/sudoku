@@ -168,6 +168,20 @@ class StorageTests(unittest.TestCase):
             self.open_session()
         self.assertEqual(self.path.read_bytes(), original)
 
+    def test_corrupt_generated_queue_is_not_loaded_or_rewritten(self):
+        session = self.open_session()
+        seed = session.start(Difficulty.HARD).puzzle
+        swap = str.maketrans("12", "21")
+        generated = replace(seed, givens=seed.givens.translate(swap), solution=seed.solution.translate(swap))
+        self.assertTrue(session.enqueue(generated))
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("UPDATE puzzles SET solution = ? WHERE givens = ?", (seed.solution, generated.givens))
+        original = self.path.read_bytes()
+
+        with self.assertRaisesRegex(StorageError, "invalid stored puzzle"):
+            self.open_session()
+        self.assertEqual(self.path.read_bytes(), original)
+
     def test_state_path_that_cannot_be_created_is_reported(self):
         self.path.parent.write_text("keep me", encoding="utf-8")
         with self.assertRaises(StorageError):

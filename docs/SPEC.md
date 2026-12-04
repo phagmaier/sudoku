@@ -10,7 +10,7 @@ A desktop app for difficult classic 9×9 Sudoku, for one player on two NixOS mac
 - Autosave one unfinished game on this machine. Resume restores the grid, both candidate layers, undo history, selected cell, and input and auto-candidate modes. Check colors and temporary messages are not saved. Returning Home or closing the app does not discard the game.
 - State is stored at `sudoku/state.sqlite3` under `$XDG_STATE_HOME` (or `~/.local/state` by default).
 - Starting a ready puzzle asks before replacing an unfinished game. Cancel leaves the save and puzzle queue unchanged. If no puzzle is ready, the player can wait or return to the current game without losing progress. Replace the save only when a new board has actually started.
-- If state cannot be loaded, keep Home accessible without starting a new game or overwriting unreadable state. After a failed autosave, keep current play in memory and offer a retry; the last successful save remains on disk.
+- If state cannot be loaded, including when a queued puzzle is invalid, keep Home accessible without starting a new game or overwriting unreadable state. After a failed autosave, keep current play in memory and offer a retry; the last successful save remains on disk.
 
 ## Difficulty and puzzle supply
 
