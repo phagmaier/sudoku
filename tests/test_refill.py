@@ -8,6 +8,7 @@ from queue import Queue
 from select import POLLIN, poll
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
+from unittest.mock import patch
 
 from sudoku.engine import Difficulty, Engine
 from sudoku.pack import load_pack
@@ -162,18 +163,24 @@ class RefillTests(unittest.TestCase):
         self.assertIsNone(refill.failure(hard))
         self.assertEqual(session.start(hard).puzzle.solution, SOLUTION)
 
-    def test_close_kills_and_reaps_running_worker(self):
-        session = Session(self.path, ())
-        pid_file = self.root / "pid"
+    def start_worker_with_child(self, session, *, on_release=None):
+        pid_file = self.root / "pids"
+        release = self.root / "release"
+        child_redirects = (", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL"
+                           if on_release is not None else "")
         engine = self.executable(
             f"import os, subprocess, sys, time\nfrom pathlib import Path\n"
-            f"child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(20)'])\n"
-            f"Path({str(pid_file)!r}).write_text(f'{{os.getpid()}} {{child.pid}}')\ntime.sleep(20)"
+            f"child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(20)']{child_redirects})\n"
+            f"pids = Path({str(pid_file)!r})\n"
+            f"staging = pids.with_suffix('.tmp')\n"
+            f"staging.write_text(f'{{os.getpid()}} {{child.pid}}')\nstaging.rename(pids)\n"
+            f"while not Path({str(release)!r}).exists():\n    time.sleep(0.01)\n"
+            f"{on_release or ''}"
         )
         refill = self.refill(session, engine)
         refill.maintain()
         deadline = monotonic() + 3
-        while not pid_file.exists() or not pid_file.stat().st_size:
+        while not pid_file.exists():
             self.assertLess(monotonic(), deadline, "worker did not start")
             sleep(0.01)
         pid, child_pid = map(int, pid_file.read_text().split())
@@ -185,13 +192,74 @@ class RefillTests(unittest.TestCase):
                 signal.pidfd_send_signal(child_handle, signal.SIGKILL)
 
         self.addCleanup(kill_child)
+        exited = poll()
+        exited.register(child_handle, POLLIN)
+        return refill, pid, exited, release
+
+    def test_worker_success_cleans_up_redirected_descendant(self):
+        hard = Difficulty.HARD
+        session = Session(self.path, self.puzzles[1:])
+        refill, _, exited, release = self.start_worker_with_child(
+            session, on_release=f"print({_transcript(GIVENS)!r})"
+        )
+        release.touch()
+        self.complete()
+        self.assertIsNone(refill.failure(hard))
+        self.assertEqual(session.queued(hard), 3)
+        self.assertTrue(exited.poll(0), "worker descendant is still running")
+
+    def test_worker_failure_cleans_up_redirected_descendant(self):
+        previous = signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+        self.addCleanup(signal.signal, signal.SIGCHLD, previous)
+        hard = Difficulty.HARD
+        session = Session(self.path, self.puzzles[1:])
+        refill, _, exited, release = self.start_worker_with_child(
+            session, on_release="print('launch failed', file=sys.stderr)\nsys.exit(7)"
+        )
+        release.touch()
+        self.complete()
+        self.assertIn("exited with status 7: launch failed", refill.failure(hard))
+        self.assertTrue(exited.poll(0), "worker descendant is still running")
+
+    def test_worker_group_is_signaled_before_its_id_can_be_reused(self):
+        engine = self.executable(f"print({_transcript(GIVENS)!r})")
+        killpg = os.killpg
+        signaled = []
+
+        def signal_owned_group(pgid, sig):
+            status = os.waitid(os.P_PID, pgid, os.WEXITED | os.WNOWAIT | os.WNOHANG)
+            self.assertIsNotNone(status)
+            signaled.append(status.si_pid)
+            killpg(pgid, sig)
+
+        with patch.object(os, "killpg", side_effect=signal_owned_group):
+            engine.generate(Difficulty.HARD, count=1, attempts=1, timeout=2)
+        (pid,) = signaled
+        with self.assertRaises(ChildProcessError):
+            os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG)
+
+    def test_close_cleans_up_redirected_descendant_after_launcher_exit(self):
+        session = Session(self.path, self.puzzles[1:])
+        refill, pid, exited, release = self.start_worker_with_child(
+            session, on_release="sys.exit(7)"
+        )
+        launcher_handle = os.pidfd_open(pid)
+        self.addCleanup(os.close, launcher_handle)
+        launcher_exited = poll()
+        launcher_exited.register(launcher_handle, POLLIN)
+        release.touch()
+        self.assertTrue(launcher_exited.poll(3000), "worker launcher did not exit")
+        refill.close()
+        self.assertTrue(exited.poll(0), "worker descendant is still running")
+
+    def test_close_kills_and_reaps_running_worker(self):
+        session = Session(self.path, ())
+        refill, pid, exited, _ = self.start_worker_with_child(session)
         started = monotonic()
         refill.close()
         self.assertLess(monotonic() - started, 3, "shutdown waited for the worker timeout")
         with self.assertRaises(ProcessLookupError):
             os.kill(pid, 0)
-        exited = poll()
-        exited.register(child_handle, POLLIN)
-        self.assertTrue(exited.poll(1000), "worker descendant is still running")
+        self.assertTrue(exited.poll(0), "worker descendant is still running")
         self.assertTrue(self.results.empty())
         self.assertFalse(session.available(Difficulty.HARD))

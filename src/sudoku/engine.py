@@ -6,7 +6,9 @@ import subprocess
 from contextlib import suppress
 from dataclasses import dataclass
 from enum import Enum, StrEnum, auto
-from tempfile import TemporaryDirectory
+from select import POLLIN, poll
+from selectors import EVENT_READ, PollSelector
+from tempfile import TemporaryDirectory, TemporaryFile
 from threading import Event
 from time import monotonic
 
@@ -216,22 +218,54 @@ def _admit(report, steps, difficulty, *, givens=None, solution=None):
     return Puzzle(difficulty, reported_givens, solution, score)
 
 
-def _communicate(process: subprocess.Popen, timeout: float, cancel: Event | None):
-    if cancel is None:
-        return process.communicate(timeout=timeout)
+def _wait_for_unreaped_exit(process: subprocess.Popen, timeout: float, cancel: Event | None):
     deadline = monotonic() + timeout
-    while not cancel.is_set():
-        remaining = deadline - monotonic()
+    pidfd = os.pidfd_open(process.pid)
+    try:
+        with PollSelector() as watcher:
+            watcher.register(pidfd, EVENT_READ)
+            while cancel is None or not cancel.is_set():
+                remaining = deadline - monotonic()
+                interval = remaining if cancel is None else min(remaining, 0.1)
+                if watcher.select(max(0, interval)):
+                    return
+                if remaining <= interval:
+                    raise subprocess.TimeoutExpired(process.args, timeout)
+        raise EngineError("HoDoKu operation canceled")
+    finally:
+        os.close(pidfd)
+
+
+def _wait_for_group_member(pid: int, pgid: int) -> None:
+    with suppress(ProcessLookupError):
+        if os.getpgid(pid) != pgid:
+            return
+        pidfd = os.pidfd_open(pid)
         try:
-            return process.communicate(timeout=max(0, min(remaining, 0.1)))
-        except subprocess.TimeoutExpired:
-            if remaining <= 0.1:
-                raise
-    raise EngineError("HoDoKu operation canceled")
+            if os.getpgid(pid) == pgid:
+                signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+                exited = poll()
+                exited.register(pidfd, POLLIN)
+                exited.poll()
+        finally:
+            os.close(pidfd)
+
+
+def _stop_unreaped_worker_group(pgid: int) -> None:
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except ProcessLookupError:
+        return
+    with os.scandir("/proc") as processes:
+        for entry in processes:
+            if entry.name.isdecimal() and (pid := int(entry.name)) != pgid:
+                _wait_for_group_member(pid, pgid)
 
 
 class Engine:
     def __init__(self, executable: str | None = None):
+        if signal.getsignal(signal.SIGCHLD) == signal.SIG_IGN:
+            signal.signal(signal.SIGCHLD, signal.SIG_DFL)
         command = executable or os.environ.get("SUDOKU_HODOKU", "sudoku-hodoku")
         self.executable = os.path.abspath(command) if os.path.dirname(command) else command
 
@@ -239,17 +273,22 @@ class Engine:
         if cancel is not None and cancel.is_set():
             raise EngineError("HoDoKu operation canceled")
         try:
-            with TemporaryDirectory(prefix="sudoku-hodoku-") as work, subprocess.Popen(
-                [self.executable, *map(str, args)], cwd=work, stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
-                start_new_session=True,
-            ) as process:
-                try:
-                    stdout, stderr = _communicate(process, timeout, cancel)
-                finally:
-                    if process.returncode is None:
-                        with suppress(ProcessLookupError):
-                            os.killpg(process.pid, signal.SIGKILL)
+            with (
+                TemporaryDirectory(prefix="sudoku-hodoku-") as work,
+                TemporaryFile(mode="w+", encoding="utf-8", dir=work) as output,
+                TemporaryFile(mode="w+", encoding="utf-8", dir=work) as errors,
+            ):
+                with subprocess.Popen(
+                    [self.executable, *map(str, args)], cwd=work, stdin=subprocess.DEVNULL,
+                    stdout=output, stderr=errors, start_new_session=True,
+                ) as process:
+                    try:
+                        _wait_for_unreaped_exit(process, timeout, cancel)
+                    finally:
+                        _stop_unreaped_worker_group(process.pid)
+                output.seek(0)
+                errors.seek(0)
+                stdout, stderr = output.read(), errors.read()
         except subprocess.TimeoutExpired as exc:
             raise EngineError(f"HoDoKu timed out after {timeout:g}s") from exc
         except (OSError, UnicodeError) as exc:
