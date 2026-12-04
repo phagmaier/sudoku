@@ -137,7 +137,7 @@ On all five misses, damage reached Aquamarine within **40 µs** of latch. `canSc
 
 On those five misses, the new ioctl followed the older flip's IRQ, and the new pageflip completed at the **next consecutive vblank**, with the KMS input fence observed signaling and the pipe updated before that IRQ. The **16.44–16.79 ms** from submit to presentation was not an extra missed refresh after submit. As a contrast, the idle candidate undo took the idle path and crossed an intervening vblank IRQ before its KMS fence signaled; it still presented within **21.92 ms** of input.
 
-**Next:** Ask upstream for a current, testable version of [the render-deadline scheduler](https://github.com/hyprwm/Hyprland/pull/15755) or a smaller change that can include late-latched damage in the older frame without missing its vblank. The trace shows where the wait occurs, not that rendering later would make every deadline. No app fix, compositor override, or acceptance rerun. Keep T016b open until both full default-settings cohorts pass.
+**Next:** See the [Hyprland filing notes](hyprland-cold-presentation-report.md#upstream-triage-and-next-trace) for the candidate check and the upstream question. No app fix, compositor override, or acceptance rerun. Keep T016b open until both full default-settings cohorts pass.
 
 ## Repeat the measurement
 
