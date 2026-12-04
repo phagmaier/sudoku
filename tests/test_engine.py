@@ -138,5 +138,24 @@ class HintEngineTests(unittest.TestCase):
             masks[cell] = DIGIT_BITS[9]
         self.assertIs(engine.hint(puzzle, ELIMINATION_BOARD, exclusions=tuple(masks)), HintUnavailable.NO_STEP)
 
+    def test_hint_finds_an_alternate_when_all_first_matches_are_excluded(self):
+        givens = "000000000000010000012304560000000000027000380036050420000000000068207150074000830"
+        solution = "649578213385612947712394568491823675527146389836759421253481796968237154174965832"
+        puzzle = Puzzle(Difficulty.IMPOSSIBLE, givens, solution, score=0)
+        masks = [0] * 81
+        for digit, cells in (
+            (9, (0, 3, 4, 5, 8, 9, 12, 14, 17, 27, 30, 31, 32, 35, 54, 57, 58, 59, 62)),
+            (7, (3, 12, 31)),
+            (6, (31, 32)),
+            (8, (31, 32)),
+            (4, (31,)),
+            (1, (32,)),
+        ):
+            for cell in cells:
+                masks[cell] |= DIGIT_BITS[digit]
+        engine = Engine()
+        self.assertEqual(engine.hint(puzzle, givens), 31)
+        self.assertEqual(engine.hint(puzzle, givens, exclusions=tuple(masks)), 40)
+
     def test_hint_reports_no_step_when_no_cells_remain(self):
         self.assertIs(Engine().hint(PUZZLE, SOLUTION), HintUnavailable.NO_STEP)

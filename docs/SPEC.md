@@ -47,7 +47,7 @@ A desktop app for difficult classic 9×9 Sudoku, for one player on two NixOS mac
 ### Hints
 
 - **Hint** points by selecting a useful empty cell for a logical next step. It first looks for a supported placement on the current grid, without applying other deductions first. If no placement is available, it looks for a justified candidate elimination. It does not reveal the digit, explain the step, or change entries, candidates, or undo history.
-- Analyze the current board, not the original givens alone. The player's notes or exclusions are not proof that a digit is impossible. Auto Candidate hints should not point at an elimination the player has already made. If there is no supported useful step, show “No hint is available.” If incorrect entries prevent a sound hint, show “Try Check before asking for a hint.” without identifying or marking the entries. Discard a pending hint when the player edits the board, switches Auto Candidate, resets, or leaves the puzzle.
+- Analyze the current board, not the original givens alone. The player's notes or exclusions are not proof that a digit is impossible. With Auto Candidate on, skip eliminations the player has already made. If no technique's first match offers a visible elimination, look for alternate matches on the same board. If there is no supported useful step, show “No hint is available.” If incorrect entries prevent a sound hint, show “Try Check before asking for a hint.” without identifying or marking the entries. Discard a pending hint when the player edits the board, switches Auto Candidate, resets, or leaves the puzzle.
 
 ## Visual direction
 

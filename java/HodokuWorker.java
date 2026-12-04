@@ -1,6 +1,7 @@
 import generator.SudokuGenerator;
 import generator.SudokuGeneratorFactory;
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
@@ -8,6 +9,7 @@ import java.util.Random;
 import java.util.StringJoiner;
 import solver.SudokuSolver;
 import solver.SudokuSolverFactory;
+import solver.SudokuStepFinder;
 import sudoku.Candidate;
 import sudoku.ClipboardMode;
 import sudoku.DifficultyType;
@@ -20,6 +22,10 @@ import sudoku.Sudoku2;
 public final class HodokuWorker {
     private static final EnumSet<SolutionType> EXCLUDED = EnumSet.of(
             SolutionType.BRUTE_FORCE, SolutionType.TEMPLATE_SET, SolutionType.TEMPLATE_DEL);
+    private static final int BASIC_FISH = 0;
+    private static final int FRANKEN_FISH = 1;
+    private static final int MUTANT_FISH = 2;
+    private static final int SOLVER_ALS_CHAIN_LENGTH = 50;
 
     private static void loadProfile() {
         Options.resetAll();
@@ -94,6 +100,7 @@ public final class HodokuWorker {
         var finder = solver.getStepFinder();
         finder.setSudoku(grid);
         SolutionStep elimination = null;
+        var hiddenTechniques = new ArrayList<SolutionType>();
         for (StepConfig config : Options.getInstance().solverSteps) {
             var type = config.getType();
             if (!config.isEnabled() || type == SolutionType.GIVE_UP || type == SolutionType.INCOMPLETE) {
@@ -111,12 +118,89 @@ public final class HodokuWorker {
                 printStep(solver, grid, step);
                 return;
             }
-            if (elimination == null && hasVisibleElimination(step, grid, exclusions)) {
-                elimination = step;
+            if (elimination == null) {
+                if (hasVisibleElimination(step, grid, exclusions)) {
+                    elimination = step;
+                } else if (!exclusions.isEmpty()) {
+                    hiddenTechniques.add(type);
+                }
             }
         }
         if (elimination != null) {
             printStep(solver, grid, elimination);
+            return;
+        }
+        for (var type : hiddenTechniques) {
+            for (var step : alternateSteps(finder, grid, type)) {
+                if (hintTechnique(step.getType()) == type && hasVisibleElimination(step, grid, exclusions)) {
+                    printStep(solver, grid, step);
+                    return;
+                }
+            }
+        }
+    }
+
+    private static List<SolutionStep> alternateSteps(SudokuStepFinder finder, Sudoku2 grid, SolutionType type) {
+        if (type.isFish()) {
+            return alternateFishes(finder, grid, type);
+        }
+        return switch (type) {
+            case HIDDEN_PAIR, HIDDEN_TRIPLE, HIDDEN_QUADRUPLE -> finder.findAllHiddenXle(grid);
+            case NAKED_PAIR, NAKED_TRIPLE, NAKED_QUADRUPLE, LOCKED_PAIR, LOCKED_TRIPLE -> finder.findAllNakedXle(grid);
+            case LOCKED_CANDIDATES_1, LOCKED_CANDIDATES_2 -> finder.findAllLockedCandidates(grid);
+            case SKYSCRAPER -> finder.findAllSkyScrapers(grid);
+            case TWO_STRING_KITE -> finder.findAllTwoStringKites(grid);
+            case EMPTY_RECTANGLE -> finder.findAllEmptyRectangles(grid);
+            case UNIQUENESS_1, UNIQUENESS_2, UNIQUENESS_3, UNIQUENESS_4, UNIQUENESS_5, UNIQUENESS_6,
+                    HIDDEN_RECTANGLE, AVOIDABLE_RECTANGLE_1, AVOIDABLE_RECTANGLE_2 -> finder.getAllUniqueness(grid);
+            case XY_WING, XYZ_WING, W_WING -> finder.getAllWings(grid);
+            case SIMPLE_COLORS -> finder.findAllSimpleColors(grid);
+            case MULTI_COLORS -> finder.findAllMultiColors(grid);
+            case TURBOT_FISH, X_CHAIN, XY_CHAIN, REMOTE_PAIR -> finder.getAllChains(grid);
+            case NICE_LOOP -> finder.getAllNiceLoops(grid);
+            case GROUPED_NICE_LOOP -> finder.getAllGroupedNiceLoops(grid);
+            case SUE_DE_COQ -> finder.getAllSueDeCoqs(grid);
+            case ALS_XZ, ALS_XY_WING, ALS_XY_CHAIN -> alternateAlses(finder, grid, type);
+            default -> List.of();
+        };
+    }
+
+    private static SolutionType hintTechnique(SolutionType type) {
+        return switch (type) {
+            case DUAL_TWO_STRING_KITE -> SolutionType.TWO_STRING_KITE;
+            case DUAL_EMPTY_RECTANGLE -> SolutionType.EMPTY_RECTANGLE;
+            case SIMPLE_COLORS_TRAP, SIMPLE_COLORS_WRAP -> SolutionType.SIMPLE_COLORS;
+            case MULTI_COLORS_1, MULTI_COLORS_2 -> SolutionType.MULTI_COLORS;
+            case CONTINUOUS_NICE_LOOP, DISCONTINUOUS_NICE_LOOP, AIC -> SolutionType.NICE_LOOP;
+            case GROUPED_CONTINUOUS_NICE_LOOP, GROUPED_DISCONTINUOUS_NICE_LOOP, GROUPED_AIC ->
+                    SolutionType.GROUPED_NICE_LOOP;
+            default -> type;
+        };
+    }
+
+    private static List<SolutionStep> alternateAlses(SudokuStepFinder finder, Sudoku2 grid, SolutionType type) {
+        var options = Options.getInstance();
+        int maxChainLength = options.getAllStepsAlsChainLength();
+        options.setAllStepsAlsChainLength(SOLVER_ALS_CHAIN_LENGTH);
+        try {
+            return finder.getAllAlses(grid,
+                    type == SolutionType.ALS_XZ, type == SolutionType.ALS_XY_WING, type == SolutionType.ALS_XY_CHAIN);
+        } finally {
+            options.setAllStepsAlsChainLength(maxChainLength);
+        }
+    }
+
+    private static List<SolutionStep> alternateFishes(SudokuStepFinder finder, Sudoku2 grid, SolutionType type) {
+        int size = type.getFishSize();
+        int shape = type.isBasicFish() ? BASIC_FISH : type.isFrankenFish() ? FRANKEN_FISH : MUTANT_FISH;
+        var options = Options.getInstance();
+        boolean onlyOneFish = options.isOnlyOneFishPerStep();
+        options.setOnlyOneFishPerStep(false);
+        try {
+            return finder.getAllFishes(grid, size, size, options.getMaxFins(), options.getMaxEndoFins(),
+                    null, -1, shape);
+        } finally {
+            options.setOnlyOneFishPerStep(onlyOneFish);
         }
     }
 
