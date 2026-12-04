@@ -22,20 +22,50 @@ def _widgets(widget):
 
 @unittest.skipUnless(os.environ.get("WAYLAND_DISPLAY"), "requires a Wayland display")
 class RefillGtkTests(unittest.TestCase):
-    def test_home_refreshes_from_retry_to_ready_without_replacing_game(self):
-        from sudoku.app import _SudokuWindow
-        from gi.repository import Gio, GLib, Gtk
+    def setUp(self):
+        from sudoku.app import Gio, GLib, Gtk
 
         root = Path(self.enterContext(TemporaryDirectory()))
-        path = root / "state.sqlite3"
-        worker = root / "worker"
+        self.path = root / "state.sqlite3"
+        self.worker = root / "worker"
+        self.GLib, self.Gtk = GLib, Gtk
+        self.app = Gtk.Application(
+            application_id=f"io.github.phagmaier.Sudoku.Test.{self._testMethodName}",
+            flags=Gio.ApplicationFlags.NON_UNIQUE,
+        )
+        self.app.register(None)
 
-        def use_worker(body):
-            worker.write_text(f"#!{sys.executable}\n{body}\n", encoding="utf-8")
-            worker.chmod(0o700)
+    def use_worker(self, body):
+        self.worker.write_text(f"#!{sys.executable}\n{body}\n", encoding="utf-8")
+        self.worker.chmod(0o700)
 
-        use_worker("raise SystemExit(7)")
-        session = Session(path, load_pack())
+    def open_window(self, session):
+        from sudoku.app import _SudokuWindow
+
+        with patch.dict(os.environ, SUDOKU_HODOKU=str(self.worker)):
+            self.window = _SudokuWindow(self.app, lambda: session)
+        self.addCleanup(self.window.destroy)
+        self.addCleanup(self.window.stop_workers)
+
+    def button(self, label):
+        return next((widget for widget in _widgets(self.window)
+                     if isinstance(widget, self.Gtk.Button) and widget.get_visible()
+                     and widget.get_label() == label), None)
+
+    def wait_for(self, condition, message):
+        deadline = monotonic() + 3
+        context = self.GLib.MainContext.default()
+        while not condition():
+            self.assertLess(monotonic(), deadline, message)
+            if not context.iteration(False):
+                sleep(0.01)
+
+    def wait_for_button(self, label):
+        self.wait_for(lambda: self.button(label), f"missing Home button: {label}")
+
+    def test_home_refreshes_from_retry_to_ready_without_replacing_game(self):
+        self.use_worker("raise SystemExit(7)")
+        session = Session(self.path, load_pack())
         hard = Difficulty.HARD
         for _ in range(3):
             game = session.start(hard, replace=True)
@@ -43,43 +73,43 @@ class RefillGtkTests(unittest.TestCase):
         game.enter(7)
         session.save()
 
-        app = Gtk.Application(flags=Gio.ApplicationFlags.NON_UNIQUE)
-        app.register(None)
-        with patch.dict(os.environ, SUDOKU_HODOKU=str(worker)):
-            window = _SudokuWindow(app, lambda: session)
-        self.addCleanup(window.destroy)
-        self.addCleanup(window.stop_workers)
+        self.open_window(session)
 
-        def button(label):
-            return next((widget for widget in _widgets(window)
-                         if isinstance(widget, Gtk.Button) and widget.get_visible()
-                         and widget.get_label() == label), None)
-
-        def wait_for(label):
-            deadline = monotonic() + 3
-            context = GLib.MainContext.default()
-            while button(label) is None:
-                self.assertLess(monotonic(), deadline, f"missing Home button: {label}")
-                if not context.iteration(False):
-                    sleep(0.01)
-            return button(label)
-
-        button("Hard (preparing…)").emit("clicked")
-        wait_for("Retry Hard")
-        self.assertIsNone(button("Cancel wait"))
-        use_worker(f"print({_transcript(GIVENS)!r})")
-        button("Retry Hard").emit("clicked")
-        self.assertIsNotNone(button("Cancel wait"))
-        wait_for("Hard")
-        self.assertIsNone(button("Cancel wait"))
-        self.assertTrue(any(isinstance(widget, Gtk.Label) and widget.get_visible()
+        self.button("Hard (preparing…)").emit("clicked")
+        self.wait_for_button("Retry Hard")
+        self.assertIsNone(self.button("Cancel wait"))
+        self.use_worker(f"print({_transcript(GIVENS)!r})")
+        self.button("Retry Hard").emit("clicked")
+        self.assertIsNotNone(self.button("Cancel wait"))
+        self.wait_for_button("Hard")
+        self.assertIsNone(self.button("Cancel wait"))
+        self.assertTrue(any(isinstance(widget, self.Gtk.Label) and widget.get_visible()
                             and widget.get_label() == "Hard is ready. Select it to start."
-                            for widget in _widgets(window)))
+                            for widget in _widgets(self.window)))
 
-        self.assertIsNotNone(button("Extreme"))
-        self.assertIsNotNone(button("Resume"))
+        self.assertIsNotNone(self.button("Extreme"))
+        self.assertIsNotNone(self.button("Resume"))
         self.assertIs(session.active, game)
-        reopened = Session(path, ())
+        reopened = Session(self.path, ())
         self.assertEqual(reopened.active.puzzle, game.puzzle)
         self.assertEqual(reopened.active.digit(1), 7)
         self.assertEqual(reopened.start(hard, replace=True).puzzle.givens, GIVENS)
+
+    def test_partially_stocked_home_recovers_without_playing_a_puzzle(self):
+        hard = Difficulty.HARD
+        session = Session(self.path, load_pack())
+        game = session.start(hard)
+        self.use_worker("raise SystemExit(7)")
+        self.open_window(session)
+
+        self.wait_for(lambda: self.window._refill.failure(hard), "Hard did not fail")
+        self.assertTrue(self.button("Hard").get_sensitive())
+        self.assertIsNone(self.button("Retry Hard"))
+        self.assertEqual(session.queued(hard), 2)
+        self.use_worker(f"print({_transcript(GIVENS)!r})")
+
+        self.wait_for(lambda: session.queued(hard) == 3, "Hard did not restock on its own")
+        self.assertIsNotNone(self.button("Hard"))
+        reopened = Session(self.path, ())
+        self.assertEqual(reopened.active.puzzle, game.puzzle)
+        self.assertEqual(reopened.queued(hard), 3)

@@ -8,14 +8,17 @@ from sudoku.storage import QUEUE_LIMIT, Session, StorageError
 
 class Refill:
     def __init__(self, session: Session, engine: Engine,
-                 dispatch: Callable[[Callable[[], None]], object], changed: Callable[[], None]):
+                 dispatch: Callable[[Callable[[], None]], object], changed: Callable[[], None],
+                 schedule_retry: Callable[[Callable[[], None]], Callable[[], object]]):
         self._session = session
         self._engine = engine
         self._dispatch = dispatch
         self._changed = changed
+        self._schedule_retry = schedule_retry
         self._stop = Event()
         self._rotation = deque(Difficulty)
         self._failed: dict[Difficulty, str] = {}
+        self._retry_timers: dict[Difficulty, Callable[[], object]] = {}
         self._priority: Difficulty | None = None
         self._last_expedited = False
         self._running: Difficulty | None = None
@@ -25,6 +28,8 @@ class Refill:
         return self._failed.get(tier)
 
     def request(self, tier: Difficulty) -> None:
+        if (cancel := self._retry_timers.pop(tier, None)) is not None:
+            cancel()
         self._failed.pop(tier, None)
         self._priority = tier if tier != self._running else None
         self.maintain()
@@ -79,11 +84,22 @@ class Refill:
             error = "No new puzzle was found."
         if error is not None:
             self._failed[tier] = error
+            if self._session.available(tier):
+                self._retry_timers[tier] = self._schedule_retry(lambda: self._retry_after_delay(tier))
         self._changed()
         self.maintain()
 
+    def _retry_after_delay(self, tier: Difficulty) -> None:
+        del self._retry_timers[tier]
+        if self._session.available(tier):
+            del self._failed[tier]
+            self.maintain()
+
     def close(self) -> None:
         self._stop.set()
+        for cancel in self._retry_timers.values():
+            cancel()
+        self._retry_timers.clear()
         if self._worker is not None:
             self._worker.join()
             self._worker = None

@@ -25,10 +25,15 @@ class RefillTests(unittest.TestCase):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.path = self.root / "state.sqlite3"
         self.results = Queue()
+        self.retries = set()
         self.worker = self.root / "worker"
 
     def refill(self, session, engine):
-        refill = Refill(session, engine, self.results.put, lambda: None)
+        def schedule_retry(callback):
+            self.retries.add(callback)
+            return lambda: self.retries.remove(callback)
+
+        refill = Refill(session, engine, self.results.put, lambda: None, schedule_retry)
         self.addCleanup(refill.close)
         return refill
 
@@ -92,6 +97,48 @@ class RefillTests(unittest.TestCase):
         self.complete()
         self.assertTrue(all(session.available(tier) for tier in Difficulty))
 
+    def test_partial_failure_allows_other_refills_and_close_cancels_retry(self):
+        hard, extreme = Difficulty.HARD, Difficulty.EXTREME
+        hard_puzzle = next(p for p in self.puzzles if p.difficulty == hard)
+        extreme_puzzle = next(p for p in self.puzzles if p.difficulty == extreme)
+        session = Session(self.path, (p for p in self.puzzles if p not in (hard_puzzle, extreme_puzzle)))
+
+        class ControlledEngine:
+            def generate(self, tier, **kwargs):
+                return (extreme_puzzle,) if tier == extreme else ()
+
+        refill = self.refill(session, ControlledEngine())
+        refill.maintain()
+        self.complete()
+        self.assertEqual(session.queued(hard), 2)
+        self.assertTrue(self.retries)
+        self.complete()
+        self.assertEqual(session.queued(extreme), 3)
+        self.assertTrue(self.retries)
+
+        refill.close()
+        self.assertFalse(self.retries)
+
+    def test_manual_retry_cancels_pending_retry_after_last_ready_puzzle_is_played(self):
+        hard = Difficulty.HARD
+        ready = next(p for p in self.puzzles if p.difficulty == hard)
+        session = Session(self.path, (p for p in self.puzzles if p.difficulty != hard or p == ready))
+        refill = self.refill(session, self.executable("raise SystemExit(7)"))
+        refill.maintain()
+        self.complete()
+        self.assertTrue(self.retries)
+
+        game = session.start(hard)
+        self.assertFalse(session.available(hard))
+        self.assertIsNotNone(refill.failure(hard))
+        self.executable(f"print({_transcript(GIVENS)!r})")
+        refill.request(hard)
+        self.assertFalse(self.retries)
+        self.complete()
+
+        self.assertTrue(session.available(hard))
+        self.assertIs(session.active, game)
+
     def test_timeout_makes_only_that_tier_retryable(self):
         hard, extreme, impossible = Difficulty
         session = Session(self.path, (p for p in self.puzzles if p.difficulty != hard))
@@ -105,6 +152,7 @@ class RefillTests(unittest.TestCase):
         refill.maintain()
         self.complete()
         self.assertIn("timed out", refill.failure(hard))
+        self.assertFalse(self.retries)
         self.assertIsNone(session.start(hard))
         self.assertTrue(session.available(extreme))
         self.assertTrue(session.available(impossible))

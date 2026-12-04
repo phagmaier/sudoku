@@ -556,6 +556,11 @@ class _HomeView(Gtk.Box):
         self._wait_status.set_visible(bool(message))
 
 
+def _schedule_refill_retry(callback: Callable[[], None]) -> Callable[[], object]:
+    source = GLib.timeout_add(1_000, callback)
+    return lambda: GLib.source_remove(source)
+
+
 class _SudokuWindow(Gtk.ApplicationWindow):
     def __init__(self, application: Gtk.Application, open_session: Callable[[], Session]):
         super().__init__(application=application, title="Sudoku")
@@ -596,7 +601,8 @@ class _SudokuWindow(Gtk.ApplicationWindow):
                                       str(exc), "Retry loading")
         else:
             self._storage_notice.set_visible(False)
-            self._refill = Refill(self._session, self._engine, GLib.idle_add, self._refresh_home)
+            self._refill = Refill(self._session, self._engine, GLib.idle_add, self._refresh_home,
+                                  _schedule_refill_retry)
             self._refill.maintain()
         self._show_home()
 
