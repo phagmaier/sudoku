@@ -120,7 +120,24 @@ Use the [measurement environment below](#repeat-the-measurement), the package an
 
 The [joined trace](wayland-cold-presentation-trace.csv) records those six launches. All `_us` fields are monotonic microseconds relative to the virtual input request; `buffer_ready_by_latch_us` is an upper bound, not a fence signal. `drm_pageflip_callback_us` is the callback entry, not the presentation timestamp. For example, in default idle launch 1 the arrow took **47.805 ms**: commit at **17.35 ms**, latched by **22.08 ms**, render at **30.53 ms**, DRM submit at **31.02 ms**, then presentation. No other render or submission followed the latch before the frame that displayed it.
 
-The [Hyprland filing notes](hyprland-cold-presentation-report.md) collect the reproducible command, joined timing evidence, and upstream links. The most relevant scheduler draft does not apply to 0.57.2. The next trace should identify whether a previous in-flight flip or idle callback released the first render, then align the study flip and its KMS input fence, if any, to consecutive vblanks. No compositor fix was tested or acceptance rerun. Keep T016b open until both default-settings cohorts pass; the temporary overrides are not app fixes.
+The [Hyprland filing notes](hyprland-cold-presentation-report.md) collect the reproducible command, joined timing evidence, and upstream links. The most relevant scheduler draft does not apply to 0.57.2.
+
+### A previous pageflip gates the first render
+
+One fresh idle cycle and one fresh real HoDoKu refill cycle with normal settings, both animation leaves enabled, and no warm-up. Same packaged source, GTK Vulkan, 1876×1010 tile, HDD-backed Btrfs state, and 60 Hz i915 output. Userspace and kernel probes observed the existing compositor without changing its settings. All seven refill inputs had `refill=true` at the request timestamp; drained: **0**. These are diagnostic samples, not acceptance.
+
+For the [14 joined actions](wayland-flip-gate-trace.csv), the probes followed surface latch (`CWLSurfaceResource::commitState`) into `CDRMOutput::scheduleFrame` and `CFrameScheduler::canSchedule`, then tracked whether `CMonitorFrameScheduler::onFrame` ran inside a previous pageflip callback. Both DRM ioctls were matched to `CDRMBackend::handlePageFlip` by cookie. The callback payload matched the Wayland presentation timestamp and CRTC 60 (pipe A) vblank sequence. `sync_file_get_fence` inside the ioctl linked the KMS input fence to `dma_fence_signaled` by context and sequence; `intel_pipe_update_end` marked programming completion. This KMS fence is for the compositor's output buffer, not the client's acquire fence. Latch time still only bounds client buffer readiness. CSV times are monotonic microseconds relative to input; negative values precede the request. IRQ timestamps are probe times, not the DRM presentation timestamp. The previous observed sequence can skip an unobserved vblank on the idle path.
+
+| Cold cycle | Within two refreshes | Render released by older flip | Late frames released by older flip |
+| --- | ---: | ---: | ---: |
+| Idle | 4/7 | 5/7 | 3/3 |
+| Active refill | 5/7 | 7/7 | 2/2 |
+
+On all five misses, damage reached Aquamarine within **40 µs** of latch. `canSchedule` declined the idle frame while an older flip was outstanding. The first render started **16–27 µs** after that flip's callback entry, inside the callback itself, not from a delayed idle worker. The two idle-path frames rendered within **0.08 ms** of latch.
+
+On those five misses, the new ioctl followed the older flip's IRQ, and the new pageflip completed at the **next consecutive vblank**, with the KMS input fence observed signaling and the pipe updated before that IRQ. The **16.44–16.79 ms** from submit to presentation was not an extra missed refresh after submit. As a contrast, the idle candidate undo took the idle path and crossed an intervening vblank IRQ before its KMS fence signaled; it still presented within **21.92 ms** of input.
+
+**Next:** Ask upstream for a current, testable version of [the render-deadline scheduler](https://github.com/hyprwm/Hyprland/pull/15755) or a smaller change that can include late-latched damage in the older frame without missing its vblank. The trace shows where the wait occurs, not that rendering later would make every deadline. No app fix, compositor override, or acceptance rerun. Keep T016b open until both full default-settings cohorts pass.
 
 ## Repeat the measurement
 
