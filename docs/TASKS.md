@@ -4,19 +4,21 @@ Spec: [SPEC.md](SPEC.md) · Agent guide: [AGENTS.md](../AGENTS.md)
 
 ## Status
 
-- Next: T016b
+- Next: T017
 - Last done: T016 (`50a44de283`)
 - Last review: `b044187350`
+- Practice: The player found normal play responsive. The Check feedback no longer resizes the board or moves the controls (`0f4afbcaee`).
 
 ## M4 — Responsive play
 
 - [ ] T016b — Eliminate the remaining presentation tail
   - Spec: Responsiveness; Verification. Depends on: T016.
-  - Blocked: The reporter must open a [Bugs – Renderer discussion](https://github.com/hyprwm/Hyprland/discussions/categories/bugs-renderer) in their own words or supply a maintained scheduler revision to test. The [filing notes](research/hyprland-cold-presentation-report.md) have the reproducer, trace attachments, and latest candidate check.
+  - Deferred: The formal timing target remains unmet, but it does not block board polish. To pursue it, the reporter must open a [Bugs – Renderer discussion](https://github.com/hyprwm/Hyprland/discussions/categories/bugs-renderer) in their own words or supply a maintained scheduler revision to test. The [filing notes](research/hyprland-cold-presentation-report.md) have the reproducer, trace attachments, and candidate check.
   - Next action: Record the upstream discussion link once filed. When there is a candidate, test it on physical DRM with one cold cycle before running the acceptance cohorts. Do not change the app or relax the timing criteria to work around the compositor wait.
   - Done when: the same packaged Wayland/Vulkan build, 60 Hz output, tile, disk-backed state, input sequence, and normal ready signal meet the 95% target at default compositor settings in one 20-cycle idle run and two fresh seven-cycle refill runs, with no warm-up. Require refill active at each measured input in the refill cohort; report drained samples separately. Verify the accepted-enqueue click, held arrows, rapid edits, and Resume against the fix.
 
 - [ ] M4-review — Review responsiveness and regression risk
+  - Status: Deferred with T016b.
   - Range: Last review through HEAD. Check that the timing compares equivalent builds and that the fix preserves gameplay, save behavior, and worker isolation. Retain the measurement recipe and result for M5.
 
 ## M5 — Board clarity and visual polish
