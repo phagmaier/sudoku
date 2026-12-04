@@ -4,8 +4,8 @@ Spec: [SPEC.md](SPEC.md) · Agent guide: [AGENTS.md](../AGENTS.md)
 
 ## Status
 
-- Next: T017
-- Last done: T016 (`50a44de283`)
+- Next: T018
+- Last done: T017 (`094d389b48`)
 - Last review: `b044187350`
 - Practice: The player found normal play responsive. The Check feedback no longer resizes the board or moves the controls (`0f4afbcaee`).
 
@@ -22,12 +22,6 @@ Spec: [SPEC.md](SPEC.md) · Agent guide: [AGENTS.md](../AGENTS.md)
   - Range: Last review through HEAD. Check that the timing compares equivalent builds and that the fix preserves gameplay, save behavior, and worker isolation. Retain the measurement recipe and result for M5.
 
 ## M5 — Board clarity and visual polish
-
-- [ ] T017 — Make rows, columns, and matching digits easy to scan
-  - Spec: Playing a puzzle → Board and input; Visual direction; Verification.
-  - Files: `src/sudoku/app.py`, `tests/`.
-  - Change: Separate selection, row/column, and matching-digit cues. A filled selection matches givens and entries anywhere, regardless of correctness; an empty selection shades only its row and column beyond the selected cell.
-  - Done when: packaged Wayland play shows the requested cues for mouse and keyboard navigation, with no candidate matches or box-only shading. Verify entry, replacement, clear, Undo, Hint selection, Reset, and Resume; Check colors and focus remain visible when cues overlap.
 
 - [ ] T018 — Polish the Play and Home screens
   - Spec: Visual direction; Verification. Depends on: T017 for the final board cues.
