@@ -4,16 +4,11 @@ Spec: [SPEC.md](SPEC.md) · Agent guide: [AGENTS.md](../AGENTS.md)
 
 ## Status
 
-- Next: T012
-- Last done: T011 (`da2421222e`)
+- Next: T013
+- Last done: T012 (`56e44518d6`)
 - Last review: `acd8d67b19`
 
 ## M3 — Hint and generation hardening
-
-- [ ] T012 — Reap worker descendants when the launcher exits first
-  - Spec: [Difficulty and puzzle supply](SPEC.md#difficulty-and-puzzle-supply) · Files: `src/sudoku/engine.py`, `tests/test_refill.py`
-  - Problem: an alternate worker launcher can exit while its child keeps running with redirected stdio. The engine only kills the process group while the launcher itself is still running.
-  - Done when: no descendant survives a worker call or app shutdown in this case, including on a failed launch, and cleanup cannot signal an unrelated process after ID reuse. Keep the existing live-worker timeout and cancellation behavior.
 
 - [ ] T013 — Find alternate eliminations when the first match is excluded
   - Spec: [Hints](SPEC.md#hints) · Files: `java/HodokuWorker.java`, `tests/test_engine.py`
