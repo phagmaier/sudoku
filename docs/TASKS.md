@@ -4,16 +4,11 @@ Spec: [SPEC.md](SPEC.md) · Agent guide: [AGENTS.md](../AGENTS.md)
 
 ## Status
 
-- Next: T011
-- Last done: T010 (`8f90851380`)
+- Next: T012
+- Last done: T011 (`da2421222e`)
 - Last review: `acd8d67b19`
 
 ## M3 — Hint and generation hardening
-
-- [ ] T011 — Recover background refills for tiers that still have puzzles
-  - Spec: [Difficulty and puzzle supply](SPEC.md#difficulty-and-puzzle-supply) · Files: `src/sudoku/refill.py`, `src/sudoku/app.py`, `tests/test_refill.py`
-  - Problem: when a restock attempt fails while a tier still has ready puzzles, the failure disables further restocking but Home shows no Retry for that tier.
-  - Done when: a partially stocked tier remains playable and automatically retries after a delay. Other tiers can refill during the delay, an empty failing tier still offers Retry, and shutdown cancels pending work. Verify failure then successful restock without consuming the remaining puzzles.
 
 - [ ] T012 — Reap worker descendants when the launcher exits first
   - Spec: [Difficulty and puzzle supply](SPEC.md#difficulty-and-puzzle-supply) · Files: `src/sudoku/engine.py`, `tests/test_refill.py`
