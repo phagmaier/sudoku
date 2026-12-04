@@ -61,7 +61,6 @@ class HintGtkTests(unittest.TestCase):
     def assert_empty_highlight(self, cell):
         button = self.view._cells[cell]
         self.assertEqual(self.highlighted("selected"), {cell})
-        self.assertEqual(self.highlighted("digit-match"), set())
         self.assertIsInstance(button.get_child().get_visible_child(), self.Gtk.Grid)
 
     def worker(self, body):
@@ -95,34 +94,20 @@ class HintGtkTests(unittest.TestCase):
         self.wait_for(lambda: self.game.selected == 57)
         self.assert_empty_highlight(57)
 
-    def test_matches_follow_entries_and_undo_on_another_cell(self):
+    def test_selection_shades_units_for_empty_cells_entries_and_givens(self):
         self.show_game(Engine("/missing-worker"))
         cells = self.view._cells
         self.assertEqual(self.highlighted("selected"), {0})
         self.assertEqual(self.highlighted("unit-peer"), {*range(1, 9), *range(9, 81, 9), 10, 11, 19, 20})
-        self.assertEqual(self.highlighted("digit-match"), set())
 
         cells[1].emit("clicked")
+        self.click("7")
+        self.assertEqual(self.highlighted("selected"), {1})
         self.assertEqual(self.highlighted("unit-peer"), {0, *range(2, 9), *range(10, 81, 9), 9, 11, 18, 20})
-        self.click("7")
-        cells[0].emit("clicked")
-        self.click("7")
-        self.click("Check")
-        self.assertEqual(self.highlighted("digit-match"), {1, 73})
-
-        self.click("8")
-        self.assertEqual(self.highlighted("digit-match"), {16, 30, 47, 71})
-        self.click("Clear")
-        self.assertEqual(self.highlighted("digit-match"), set())
-        self.click("Undo")
-        self.assertEqual(self.highlighted("digit-match"), {16, 30, 47, 71})
 
         cells[16].emit("clicked")
         self.assertEqual(self.highlighted("selected"), {16})
         self.assertEqual(self.highlighted("unit-peer"), {*range(9, 16), 17, 7, *range(25, 81, 9), 6, 8, 24, 26})
-        self.assertEqual(self.highlighted("digit-match"), {0, 30, 47, 71})
-        self.click("Undo")
-        self.assertEqual(self.highlighted("digit-match"), {30, 47, 71})
 
     def test_hint_suggests_check_without_marking_wrong_entries(self):
         self.game.enter(2)
@@ -133,6 +118,26 @@ class HintGtkTests(unittest.TestCase):
         self.assertEqual(self.game.snapshot(), snapshot)
         self.assertIsNone(self.game.entry_correctness(0))
         self.assertIsNone(self.game.check_result)
+
+    def test_wide_play_area_centers_board_and_controls_together(self):
+        self.show_game(Engine("/missing-worker"))
+
+        for width, height in ((900, 680), (2400, 1040)):
+            with self.subTest(width=width, height=height):
+                self.view.measure(self.Gtk.Orientation.HORIZONTAL, -1)
+                self.view.measure(self.Gtk.Orientation.VERTICAL, width)
+                self.view.allocate(width, height, -1, None)
+                valid, board = self.view._board.compute_bounds(self.view)
+                self.assertTrue(valid)
+                valid, controls = self.view._controls.compute_bounds(self.view)
+                self.assertTrue(valid)
+                self.assertEqual(board.get_width(), board.get_height())
+                self.assertEqual(board.get_y(), controls.get_y())
+                self.assertLess(board.get_x() + board.get_width(), controls.get_x())
+                right_gutter = self.view.get_width() - controls.get_x() - controls.get_width()
+                self.assertAlmostEqual(board.get_x(), right_gutter, delta=1)
+                if width == 2400:
+                    self.assertGreater(board.get_height(), height * 0.9)
 
     def test_check_feedback_leaves_play_geometry_unchanged(self):
         self.window.set_default_size(790, 590)

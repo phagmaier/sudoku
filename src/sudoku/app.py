@@ -22,6 +22,7 @@ from sudoku.storage import Save, Session, StorageError, state_path
 APP_ID = "io.github.phagmaier.Sudoku"
 _STYLE = """
     window.sudoku { background-color: #fdfdfd; color: #151515; }
+    .play-surface { background: #eff0f2; border: none; }
     .home-title { font-size: 32px; font-weight: 700; }
     .tier-title { font-size: 22px; font-weight: 700; }
     .board { background: #979797; border: 4px solid #151515; }
@@ -41,7 +42,6 @@ _STYLE = """
     .board .unit-peer { background: #f8eac5; }
     .board .given.unit-peer { background: #d3c8af; }
     .board .selected, .board .given.selected { background: #f59d08; }
-    .board .digit-match { box-shadow: inset 0 -3px 0 #377568; }
     .board .candidate { color: #595959; font-size: 11px; font-weight: 400; }
     .board .selected .candidate { color: #151515; }
     .board .entry-correct { color: #2259bd; font-weight: 700; }
@@ -135,7 +135,6 @@ class _Cell(Gtk.Button):
         self._shown_digit = -1
         self._shown_candidates = 0
         self._shown_correctness = None
-        self._matched = False
         self._digit = Gtk.Label()
         if given:
             self.add_css_class("given")
@@ -158,15 +157,6 @@ class _Cell(Gtk.Button):
             slash.move_to(1, self.get_height() - 1)
             slash.line_to(self.get_width() - 1, 1)
             snapshot.append_stroke(slash.to_path(), _INCORRECT_SLASH_STROKE, _INCORRECT_SLASH_COLOR)
-
-    def show_match(self, digit: int) -> None:
-        matched = digit != 0 and self._shown_digit == digit
-        if matched != self._matched:
-            self._matched = matched
-            if matched:
-                self.add_css_class("digit-match")
-            else:
-                self.remove_css_class("digit-match")
 
     def display(self, digit: int, candidates: int, correct: bool | None) -> None:
         if (
@@ -206,12 +196,14 @@ class _Cell(Gtk.Button):
         self.update_property([Gtk.AccessibleProperty.LABEL], [f"{self._position}, {value}"])
 
 
-class _PlayView(Gtk.Box):
+class _PlayView(Gtk.Frame):
     def __init__(self, game: Game, engine: Engine, show_home: Callable[[], None],
                  save_game: Callable[[], None], queue_focus_scroll: Callable[[], None]):
-        super().__init__(
+        super().__init__(css_classes=["play-surface"])
+        layout = Gtk.Box(
             spacing=22, margin_top=18, margin_bottom=18, margin_start=18, margin_end=18,
         )
+        self.set_child(layout)
         self._game = game
         self._engine = engine
         self._hint_request: Event | None = None
@@ -233,10 +225,9 @@ class _PlayView(Gtk.Box):
             self._show_cell(cell)
             boxes[row // 3 * 3 + column // 3].attach(button, column % 3, row % 3, 1, 1)
         self._highlight_position(game.selected, True)
-        self._show_matches()
-        frame = Gtk.AspectFrame(obey_child=False, xalign=1, yalign=0, hexpand=True)
+        frame = Gtk.AspectFrame(obey_child=False, yalign=0, hexpand=True)
         frame.set_child(self._board)
-        self.append(frame)
+        layout.append(frame)
 
         self._controls = controls = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL, spacing=10, valign=Gtk.Align.START,
@@ -313,15 +304,24 @@ class _PlayView(Gtk.Box):
         if game.solved:
             self._panel.set_visible_child(self._solved_panel)
         self._update_check_status()
-        self.append(controls)
+        layout.append(controls)
 
         keyboard = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         keyboard.connect("key-pressed", self._on_key)
         self.add_controller(keyboard)
 
+    def do_size_allocate(self, width: int, height: int, baseline: int) -> None:
+        row = self.get_child()
+        _, controls_width, _, _ = self._controls.measure(Gtk.Orientation.HORIZONTAL, -1)
+        allocation = Gdk.Rectangle()
+        allocation.width = min(width, height + controls_width + row.get_spacing())
+        allocation.height = height
+        allocation.x = (width - allocation.width) // 2
+        row.size_allocate(allocation, baseline)
+
     def do_unroot(self) -> None:
         self.cancel_hint()
-        Gtk.Box.do_unroot(self)
+        Gtk.Frame.do_unroot(self)
 
     def focus_board(self) -> None:
         self._board.grab_focus()
@@ -345,18 +345,11 @@ class _PlayView(Gtk.Box):
         for cell in PEERS[selected]:
             style(self._cells[cell], "unit-peer")
 
-    def _show_matches(self) -> None:
-        selected = self._game.selected
-        digit = self._game.digit(selected)
-        for cell, button in enumerate(self._cells):
-            button.show_match(digit if cell != selected else 0)
-
     def _show_selection(self, previous: int, *, save: bool = True, scroll: bool = True) -> None:
         selected = self._game.selected
         if selected != previous:
             self._highlight_position(previous, False)
             self._highlight_position(selected, True)
-            self._show_matches()
             if save and not self._game.solved:
                 self._save_game()
         if scroll:
@@ -440,7 +433,6 @@ class _PlayView(Gtk.Box):
             self._save_game()
             for cell in cells:
                 self._show_cell(cell)
-            self._show_matches()
             self._undo_button.set_sensitive(self._game.can_undo)
             if self._game.solved:
                 self._panel.set_visible_child(self._solved_panel)
