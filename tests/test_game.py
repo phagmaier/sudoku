@@ -1,8 +1,11 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from sudoku.engine import Difficulty
-from sudoku.game import CheckResult, Session
+from sudoku.game import CheckResult
 from sudoku.pack import load_pack
+from sudoku.storage import Session
 
 
 class GameTests(unittest.TestCase):
@@ -11,7 +14,8 @@ class GameTests(unittest.TestCase):
         cls.puzzles = load_pack()
 
     def setUp(self):
-        self.session = Session(self.puzzles)
+        self.path = Path(self.enterContext(TemporaryDirectory())) / "state.sqlite3"
+        self.session = Session(self.path, self.puzzles)
 
     def test_each_tier_opens_its_own_grid_at_the_first_blank(self):
         for tier, selection, first_digit in (
@@ -300,6 +304,7 @@ class GameTests(unittest.TestCase):
     def test_exhausted_tier_cannot_reissue_seeds_or_replace_active_game(self):
         started = [self.session.start(Difficulty.HARD, replace=True).puzzle.givens for _ in range(3)]
         self.assertEqual(started, [puzzle.givens for puzzle in self.puzzles[:3]])
+        self.session = Session(self.path, self.puzzles)
         active = self.session.active
         self.assertFalse(self.session.available(Difficulty.HARD))
         self.assertIsNone(self.session.start(Difficulty.HARD, replace=True))

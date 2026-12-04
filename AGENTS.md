@@ -18,3 +18,7 @@ An offline classic Sudoku desktop app for NixOS/Hyprland. Behavior and acceptanc
 - Keep manual notes, automatic exclusions, and derived legality distinct. A player's marks are not evidence for a hint.
 - Puzzle activation and consumption must agree on disk; canceling or failing to start a game must not consume it. Never run generation on the GTK main loop.
 - For UI changes, check the packaged app on Hyprland against [the reference image](sudoku.png). In a narrow tile, use Shift+Tab to leave the board and Tab through the side controls; each focused control should be visible. Use arrows to reveal a clipped cell and ensure it stays visible when focus returns to the board. After viewport changes, solve in a short window and check that both Home and Reset are visible.
+
+## Gotchas
+
+- On Lua-configured Hyprland, switch workspaces with `hyprctl dispatch 'hl.dsp.focus({workspace="name:sudoku-qa"})'`. If the instance is not in the environment, select it with `hyprctl -i` from `hyprctl instances -j`.

@@ -1,10 +1,10 @@
-from collections import deque
+import json
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum, auto
 
 from sudoku.board import ALL_DIGITS, DIGIT_BITS, PEERS
-from sudoku.engine import Difficulty, Puzzle
+from sudoku.engine import Puzzle
 
 
 class CheckResult(Enum):
@@ -16,6 +16,7 @@ class CheckResult(Enum):
 @dataclass(slots=True)
 class _EntryEdit:
     cell: int
+    digit: int
     previous: int
     removed_notes: dict[int, int]
 
@@ -23,8 +24,13 @@ class _EntryEdit:
 @dataclass(slots=True)
 class _CandidateEdit:
     cell: int
+    digit: int
     previous: int
     automatic: bool
+
+
+def _in_range(value: object, lower: int, upper: int) -> bool:
+    return type(value) is int and lower <= value <= upper
 
 
 class Game:
@@ -113,7 +119,7 @@ class Game:
         bit = DIGIT_BITS[digit]
         if self._digits[cell] or not (self._legal_candidates(cell) & bit):
             return ()
-        return self._set_candidates(self._candidate_layer(self.auto_candidates)[cell] ^ bit)
+        return self._set_candidates(digit, self._candidate_layer(self.auto_candidates)[cell] ^ bit)
 
     def clear(self) -> tuple[int, ...]:
         if self._solved:
@@ -122,18 +128,18 @@ class Game:
             return self._set_entry(0)
         if self._digits[self.selected]:
             return ()
-        return self._set_candidates(0)
+        return self._set_candidates(0, 0)
 
     def _candidate_layer(self, automatic: bool) -> list[int]:
         return self._exclusions if automatic else self._manual_notes
 
-    def _set_candidates(self, mask: int) -> tuple[int, ...]:
+    def _set_candidates(self, digit: int, mask: int) -> tuple[int, ...]:
         cell = self.selected
         layer = self._candidate_layer(self.auto_candidates)
         previous = layer[cell]
         if previous == mask:
             return ()
-        self._history.append(_CandidateEdit(cell, previous, self.auto_candidates))
+        self._history.append(_CandidateEdit(cell, digit, previous, self.auto_candidates))
         layer[cell] = mask
         return (cell,)
 
@@ -152,7 +158,7 @@ class Game:
                 if remaining != notes:
                     removed_notes[changed] = notes
                     self._manual_notes[changed] = remaining
-        self._history.append(_EntryEdit(cell, previous, removed_notes))
+        self._history.append(_EntryEdit(cell, digit, previous, removed_notes))
         self._digits[cell] = digit
         self._entry_changed(cell)
         if digit and 0 not in self._digits:
@@ -179,28 +185,41 @@ class Game:
             self._manual_notes[changed] = notes
         return (cell, *PEERS[cell])
 
+    def snapshot(self) -> str:
+        return json.dumps({
+            "selected": self.selected,
+            "candidate_mode": self.candidate_mode,
+            "auto_candidates": self.auto_candidates,
+            "history": [
+                (edit.cell, edit.digit, edit.automatic if isinstance(edit, _CandidateEdit) else None)
+                for edit in self._history
+            ],
+        }, separators=(",", ":"))
 
-class Session:
-    def __init__(self, puzzles: Iterable[Puzzle]):
-        self._queues: dict[Difficulty, deque[Puzzle]] = {tier: deque() for tier in Difficulty}
-        for puzzle in puzzles:
-            self._queues[puzzle.difficulty].append(puzzle)
-        self._current: Game | None = None
-
-    @property
-    def active(self) -> Game | None:
-        if self._current is not None and not self._current.solved:
-            return self._current
-        return None
-
-    def available(self, tier: Difficulty) -> bool:
-        return bool(self._queues[tier])
-
-    def start(self, tier: Difficulty, *, replace: bool = False) -> Game | None:
-        queue = self._queues[tier]
-        if not queue or (self.active is not None and not replace):
-            return None
-        game = Game(queue[0])
-        queue.popleft()
-        self._current = game
+    @classmethod
+    def restore(cls, puzzle: Puzzle, snapshot: str) -> "Game":
+        try:
+            state = json.loads(snapshot)
+        except RecursionError as exc:
+            raise ValueError("invalid saved game") from exc
+        selected = state["selected"]
+        candidate_mode = state["candidate_mode"]
+        auto_candidates = state["auto_candidates"]
+        if (not _in_range(selected, 0, 80) or type(candidate_mode) is not bool
+                or type(auto_candidates) is not bool or not isinstance(state["history"], list)):
+            raise ValueError("invalid saved selection, mode, or undo history")
+        game = cls(puzzle)
+        for cell, digit, automatic in state["history"]:
+            if (not _in_range(cell, 0, 80) or not _in_range(digit, 0, 9)
+                    or (automatic is not None and type(automatic) is not bool)):
+                raise ValueError("invalid saved edit")
+            game.select(cell)
+            game.candidate_mode = automatic is not None
+            if automatic is not None:
+                game.auto_candidates = automatic
+            if not (game.enter(digit) if digit else game.clear()) or game.solved:
+                raise ValueError("saved edit is not valid for the board")
+        game.selected = selected
+        game.candidate_mode = candidate_mode
+        game.auto_candidates = auto_candidates
         return game

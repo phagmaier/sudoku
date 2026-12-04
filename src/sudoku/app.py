@@ -10,8 +10,9 @@ from gi.repository import Gdk, Gio, Gtk
 
 from sudoku.board import PEERS
 from sudoku.engine import Difficulty
-from sudoku.game import CheckResult, Game, Session
+from sudoku.game import CheckResult, Game
 from sudoku.pack import load_pack
+from sudoku.storage import Session, StorageError, state_path
 
 
 APP_ID = "io.github.phagmaier.Sudoku"
@@ -164,11 +165,12 @@ class _Cell(Gtk.Button):
 
 
 class _PlayView(Gtk.Box):
-    def __init__(self, game: Game, show_home):
+    def __init__(self, game: Game, show_home: Callable[[], None], save_game: Callable[[], None]):
         super().__init__(
             spacing=22, margin_top=18, margin_bottom=18, margin_start=18, margin_end=18,
         )
         self._game = game
+        self._save_game = save_game
         self._board = _grid(4, focusable=True, accessible_role=Gtk.AccessibleRole.GROUP)
         self._board.add_css_class("board")
         self._board.update_property([Gtk.AccessibleProperty.LABEL], ["Sudoku board"])
@@ -286,11 +288,13 @@ class _PlayView(Gtk.Box):
             for cell in PEERS[selected]:
                 self._cells[cell].remove_css_class("peer")
 
-    def _show_selection(self, previous: int) -> None:
+    def _show_selection(self, previous: int, *, save: bool = True) -> None:
         selected = self._game.selected
         if selected != previous:
             self._highlight(previous, False)
             self._highlight(selected, True)
+            if save and not self._game.solved:
+                self._save_game()
         self.get_ancestor(Gtk.Viewport).scroll_to(self._cells[selected], None)
 
     def _pick_cell(self, _button: Gtk.Button, cell: int) -> None:
@@ -300,13 +304,15 @@ class _PlayView(Gtk.Box):
         self.focus_board()
 
     def _set_mode(self, button: Gtk.ToggleButton, candidate: bool) -> None:
-        if button.get_active():
+        if button.get_active() and self._game.candidate_mode != candidate:
             self._game.candidate_mode = candidate
+            self._save_game()
 
     def _set_auto(self, button: Gtk.CheckButton) -> None:
         self._game.auto_candidates = button.get_active()
         for cell in range(len(self._cells)):
             self._show_cell(cell)
+        self._save_game()
 
     def _check(self, _button: Gtk.Button) -> None:
         for cell in self._game.check():
@@ -320,6 +326,7 @@ class _PlayView(Gtk.Box):
 
     def _board_changed(self, cells: Sequence[int]) -> None:
         if cells:
+            self._save_game()
             for cell in cells:
                 self._show_cell(cell)
             self._undo_button.set_sensitive(self._game.can_undo)
@@ -342,7 +349,7 @@ class _PlayView(Gtk.Box):
         self._modes[0].set_active(True)
         self._board_changed(range(len(self._cells)))
         self.focus_board()
-        self._show_selection(previous)
+        self._show_selection(previous, save=False)
 
     def _enter(self, digit: int) -> None:
         self._board_changed(self._game.enter(digit))
@@ -383,19 +390,64 @@ class _PlayView(Gtk.Box):
 
 
 class _SudokuWindow(Gtk.ApplicationWindow):
-    def __init__(self, application: Gtk.Application, session: Session):
+    def __init__(self, application: Gtk.Application, open_session: Callable[[], Session]):
         super().__init__(application=application, title="Sudoku")
-        self._session = session
+        self._open_session = open_session
+        self._session: Session | None = None
         self.set_default_size(790, 590)
         self.set_titlebar(Gtk.HeaderBar(title_widget=Gtk.Box()))
         self.add_css_class("sudoku")
-        self._scroller = Gtk.ScrolledWindow(overlay_scrolling=False)
+        self._scroller = Gtk.ScrolledWindow(overlay_scrolling=False, vexpand=True)
         self._viewport = Gtk.Viewport(scroll_to_focus=False)
         self._scroller.set_child(self._viewport)
         self._focus_layout_handler = 0
         self.connect("notify::focus-widget", self._queue_focus_scroll)
-        self.set_child(self._scroller)
+        self._storage_status = Gtk.Label(
+            wrap=True, xalign=0, hexpand=True, accessible_role=Gtk.AccessibleRole.STATUS,
+        )
+        self._storage_retry = _button("Retry", valign=Gtk.Align.CENTER)
+        self._storage_retry.connect("clicked", self._retry_storage)
+        self._storage_notice = Gtk.Box(
+            spacing=10, margin_top=8, margin_bottom=8, margin_start=12, margin_end=12,
+        )
+        self._storage_notice.append(self._storage_status)
+        self._storage_notice.append(self._storage_retry)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        content.append(self._scroller)
+        content.append(self._storage_notice)
+        self.set_child(content)
+        self._load_session()
+
+    def _load_session(self) -> None:
+        try:
+            self._session = self._open_session()
+        except StorageError as exc:
+            self._show_storage_notice("Could not load Sudoku state. Check the state file and try again.",
+                                      str(exc), "Retry loading")
+        else:
+            self._storage_notice.set_visible(False)
         self._show_home()
+
+    def _retry_storage(self, _button: Gtk.Button) -> None:
+        if self._session is None:
+            self._load_session()
+        else:
+            self._save_game()
+
+    def _show_storage_notice(self, message: str, detail: str, action: str) -> None:
+        self._storage_status.set_label(message)
+        self._storage_status.set_tooltip_text(detail)
+        self._storage_retry.set_label(action)
+        self._storage_notice.set_visible(True)
+
+    def _save_game(self) -> None:
+        try:
+            self._session.save()
+        except StorageError as exc:
+            self._show_storage_notice("Could not save your latest changes. Retry before closing Sudoku.",
+                                      str(exc), "Retry save")
+        else:
+            self._storage_notice.set_visible(False)
 
     def _queue_focus_scroll(self, _window, _property) -> None:
         clock = self.get_frame_clock()
@@ -433,14 +485,16 @@ class _SudokuWindow(Gtk.ApplicationWindow):
         title.add_css_class("home-title")
         home.append(mark)
         home.append(title)
-        if (game := self._session.active) is not None:
+        session = self._session
+        if session is not None and (game := session.active) is not None:
             game.clear_check()
             resume = _button("Resume")
             resume.connect("clicked", lambda _: self._show_game(game))
             home.append(resume)
         for tier in Difficulty:
-            available = self._session.available(tier)
-            button = _button(tier if available else f"{tier} (none left)", sensitive=available)
+            available = session is not None and session.available(tier)
+            label = f"{tier} (none left)" if session is not None and not available else tier
+            button = _button(label, sensitive=available)
             button.connect("clicked", lambda _, difficulty=tier: self._pick_tier(difficulty))
             home.append(button)
         self._viewport.set_child(home)
@@ -455,11 +509,21 @@ class _SudokuWindow(Gtk.ApplicationWindow):
         )
 
     def _start(self, tier: Difficulty, *, replace: bool = False) -> None:
-        if (game := self._session.start(tier, replace=replace)) is not None:
+        try:
+            game = self._session.start(tier, replace=replace)
+        except StorageError as exc:
+            Gtk.AlertDialog(
+                message="Could not start the puzzle.",
+                detail=f"Your saved game and puzzle supply were not changed. Try again.\n\n{exc}",
+                modal=True,
+            ).show(self)
+            return
+        if game is not None:
+            self._storage_notice.set_visible(False)
             self._show_game(game)
 
     def _show_game(self, game: Game) -> None:
-        view = _PlayView(game, self._show_home)
+        view = _PlayView(game, self._show_home, self._save_game)
         self._viewport.set_child(view)
         view.focus_board()
 
@@ -471,7 +535,7 @@ class SudokuApplication(Gtk.Application):
         quit_action.connect("activate", lambda *_: self.quit())
         self.add_action(quit_action)
         self.set_accels_for_action("app.quit", ["<Control>q"])
-        self._session = Session(load_pack())
+        self._puzzles = load_pack()
         style = Gtk.CssProvider()
         style.load_from_string(_STYLE)
         Gtk.StyleContext.add_provider_for_display(
@@ -481,7 +545,7 @@ class SudokuApplication(Gtk.Application):
     def do_activate(self) -> None:
         window = self.get_active_window()
         if window is None:
-            window = _SudokuWindow(self, self._session)
+            window = _SudokuWindow(self, lambda: Session(state_path(), self._puzzles))
         window.present()
 
 
