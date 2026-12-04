@@ -120,7 +120,7 @@ Use the [measurement environment below](#repeat-the-measurement), the package an
 
 The [joined trace](wayland-cold-presentation-trace.csv) records those six launches. All `_us` fields are monotonic microseconds relative to the virtual input request; `buffer_ready_by_latch_us` is an upper bound, not a fence signal. `drm_pageflip_callback_us` is the callback entry, not the presentation timestamp. For example, in default idle launch 1 the arrow took **47.805 ms**: commit at **17.35 ms**, latched by **22.08 ms**, render at **30.53 ms**, DRM submit at **31.02 ms**, then presentation. No other render or submission followed the latch before the frame that displayed it.
 
-**Next:** Use this reproducer and trace to ask Hyprland maintainers what controls the first post-latch render on this output. Repeat full acceptance at default settings against a candidate compositor change. Keep T016b open until both cohorts pass; the temporary override is not an app fix.
+The [Hyprland filing notes](hyprland-cold-presentation-report.md) collect the reproducible command, joined timing evidence, and upstream links. The most relevant scheduler draft does not apply to 0.57.2. The next trace should identify whether a previous in-flight flip or idle callback released the first render, then align the study flip and its KMS input fence, if any, to consecutive vblanks. No compositor fix was tested or acceptance rerun. Keep T016b open until both default-settings cohorts pass; the temporary overrides are not app fixes.
 
 ## Repeat the measurement
 
