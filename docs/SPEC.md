@@ -50,7 +50,7 @@ A desktop app for difficult classic 9×9 Sudoku, for one player on two NixOS mac
 
 ## Visual direction
 
-Follow [the reference image](../sudoku.png), with Auto Candidate shown on: a large square board on the left and controls on the right, strong borders between 3×3 boxes, light cell dividers, pale highlighting for peers and amber for the selected cell, bold givens distinguishable from entries, and fixed 3×3 slots for candidates. The side panel includes the Normal/Candidate switch, 3×3 keypad, Clear, Undo, and Auto Candidate. Add Check, Reset, Hint, and Home without interrupting the board. Keep Check marks visible alongside selection and preserve keyboard focus cues. Home uses the same restrained styling without extra content. Keep the board square and controls reachable when the Hyprland tile is resized. The reference is the approved direction; no prototype is needed.
+Follow [the reference image](../sudoku.png), with Auto Candidate shown on: a large square board on the left and controls on the right, strong borders between 3×3 boxes, light cell dividers, pale highlighting for peers and amber for the selected cell, bold givens distinguishable from entries, and fixed 3×3 slots for candidates. The side panel includes the Normal/Candidate switch, 3×3 keypad, Clear, Undo, Auto Candidate, Check, Reset, Hint, and Home. Keep Check marks visible alongside selection and preserve keyboard focus cues. Home uses the same restrained styling without extra content. Keep the board square and controls reachable when the Hyprland tile is resized.
 
 ## Delivery decision
 

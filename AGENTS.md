@@ -12,6 +12,7 @@ An offline classic Sudoku desktop app for NixOS/Hyprland. Behavior and acceptanc
 - Launch the built desktop entry with `nix develop -c env GDK_BACKEND=wayland gio launch "$PWD/result/share/applications/io.github.phagmaier.Sudoku.desktop"`.
 - Quit Sudoku before launching a rebuilt package or changing its test environment. For save/relaunch checks, reuse one temporary `XDG_STATE_HOME` across test launches.
 - For scripted Wayland checks, use a spare Hyprland workspace and `nix shell --inputs-from . nixpkgs#grim nixpkgs#wtype nixpkgs#wlrctl` for capture and input.
+- For scripted input, wait for the expected UI state before capturing. For read-only save checks, allow a bounded SQLite busy timeout (`sqlite3 -cmd '.timeout 3000' -readonly`).
 
 ## Invariants and verification
 
