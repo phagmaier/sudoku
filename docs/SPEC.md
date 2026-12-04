@@ -27,6 +27,8 @@ A desktop app for difficult classic 9×9 Sudoku, for one player on two NixOS mac
 
 - A **given** is a fixed starting digit. An **entry** is a player-entered digit. A **candidate** is a small mark in an empty cell; it is never an entry. A cell with a digit shows no candidates.
 - Select by clicking a cell or pressing an arrow; stop at the board edge. A new game selects the first empty cell and starts in **Normal** mode with **Auto Candidate** on.
+- Give the selected cell the strongest highlight. Lightly shade the rest of its row and column whether the selected cell is filled or empty. Cells that only share its 3×3 box do not get the row/column shade.
+- If the selected cell contains a digit, subtly highlight every other given or entry with that same digit, anywhere on the board. Do not highlight candidate marks, and do not use the solution to decide what matches. The match cue disappears on an empty selection and always reflects the current board, including after entry, clear, Undo, Reset, and Resume.
 - Normal mode places or replaces the selected editable cell's digit. Wrong entries are allowed without live assessment. Candidate mode toggles the selected digit as a candidate in an empty cell; it never changes a filled cell or a given.
 - On the board, Tab toggles the visible **Normal** and **Candidate** modes. The number row and numeric keypad enter 1–9. Backspace/Delete match the on-screen clear button. Outside the board use ordinary Tab traversal; from the board, Shift+Tab moves focus out so every side control remains keyboard reachable.
 - Clear in Normal mode removes the selected entry. In Candidate mode it empties manual notes or restores all legal automatic candidates in the selected empty cell. Mouse and keyboard actions have the same effects. Givens cannot be changed or cleared.
@@ -51,7 +53,13 @@ A desktop app for difficult classic 9×9 Sudoku, for one player on two NixOS mac
 
 ## Visual direction
 
-Follow [the reference image](../sudoku.png), with Auto Candidate shown on: a large square board on the left and controls on the right, strong borders between 3×3 boxes, light cell dividers, pale highlighting for peers and amber for the selected cell, bold givens distinguishable from entries, and fixed 3×3 slots for candidates. The side panel includes the Normal/Candidate switch, 3×3 keypad, Clear, Undo, Auto Candidate, Check, Reset, Hint, and Home. Keep Check marks visible alongside selection and preserve keyboard focus cues. Home uses the same restrained styling without extra content. Keep the board square and controls reachable when the Hyprland tile is resized.
+Use [the original reference image](../sudoku.png) for the layout, not as a pixel target for the styling. Keep the square board on the left and controls on the right. Give the board a clear hierarchy: strong 3×3 boundaries, lighter cell lines, distinct given and entry typography, and legible fixed 3×3 candidate slots. Selection, row/column shading, and digit matches must be distinguishable where they overlap, without obscuring Check colors or keyboard focus.
+
+Keep the board as the focal point. Use consistent type, spacing, alignment, and control treatments across Play and Home; keep the keypad and mode switch easy to scan and avoid decorative chrome. The side panel retains the Normal/Candidate switch, 3×3 keypad, Clear, Undo, Auto Candidate, Check, Reset, Hint, and Home. Keep the board square and every control reachable when the Hyprland tile is resized.
+
+## Responsiveness
+
+Selection, entry, candidate changes, clear, and Undo should show feedback without waiting for an animation or background refill. Rapid mouse and keyboard input must not skip or reorder actions. Keep autosave, Resume, and storage error behavior intact.
 
 ## Delivery decision
 
@@ -62,4 +70,6 @@ Use [Python, GTK 4, and a pinned Nix flake with HoDoKu as a subprocess](adr/0001
 - Independently validate uniqueness and replay the rated path for seed and generated samples in all three tiers. Verify the sample profile's tier mapping and reject invalid/duplicate input.
 - Exercise a full game flow: launch a tier, navigate by mouse and keyboard, edit and undo entries and candidates, Check, Reset with cancel and confirm, solve, and return Home. Cover manual/auto round-trips and exclusion persistence across legal-to-illegal transitions.
 - Reopen and resume. Exercise replacement cancellation, a save/load failure, an exhausted tier, worker timeout and retry, runtime refill, and app exit while generation is active. Verify that unrelated tiers and the current game remain available.
-- Exercise Hint for a placement, an elimination, and an unavailable state without changing the board. Launch the packaged app on Hyprland with the Wayland backend; inspect the board against the reference in a normal and a narrow tile and launch from the installed desktop entry.
+- Exercise Hint for a placement, an elimination, and an unavailable state without changing the board. Launch the packaged app from the installed desktop entry on Hyprland with the Wayland backend.
+- In the packaged Wayland build, measure input-to-visible feedback for repeated board selections and edits with Auto Candidate on, both idle and during refill. Target 95% of actions appearing within two refresh intervals on the practice machine; record the refresh rate and compare before and after under the same conditions. Also exercise held arrows and rapid input; inspect scrolling and resizing in a narrow tile.
+- Inspect Home and Play in normal and narrow tiles. Verify keyboard focus and control reachability, and check the board with an empty selection, a selected given, and a selected entry. Verify that row/column, digit matches, and Check remain distinct together, and that changes, Undo, Reset, and Resume leave no stale highlights.
