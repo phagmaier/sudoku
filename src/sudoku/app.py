@@ -1,3 +1,4 @@
+import logging
 import sys
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -20,12 +21,59 @@ from sudoku.storage import Save, Session, StorageError, state_path
 
 
 APP_ID = "io.github.phagmaier.Sudoku"
+_LOG = logging.getLogger(__name__)
 _STYLE = """
-    window.sudoku { background-color: #fdfdfd; color: #151515; }
-    .play-surface { background: #eff0f2; border: none; }
+    :root {
+        --page: #fdfdfd;
+        --play: #eff0f2;
+        --cell: #fdfdfd;
+        --raised: #dedede;
+        --ink: #151515;
+        --candidate: #595959;
+        --line: #979797;
+        --frame: #151515;
+        --peer: #f8eac5;
+        --given-peer: #d3c8af;
+        --selected: #f59d08;
+        --selected-ink: #151515;
+        --correct: #2259bd;
+        --selected-correct: #173971;
+        --key-hover: #ededed;
+        --key-active: #c8c8c8;
+        --key-disabled: #f1f1f1;
+        --key-disabled-ink: #666;
+        --mode: #151515;
+        --mode-ink: #fdfdfd;
+        --mode-focus: #bc7400;
+    }
+    @media (prefers-color-scheme: dark) {
+        :root {
+            --page: #1e2023;
+            --play: #191b1e;
+            --cell: #24272b;
+            --raised: #30343a;
+            --ink: #eeece6;
+            --candidate: #b8bbc0;
+            --line: #656a72;
+            --frame: #a5a8ab;
+            --peer: #362d23;
+            --given-peer: #493a2b;
+            --selected: #e8af55;
+            --correct: #9ecbff;
+            --key-hover: #3c4148;
+            --key-active: #4a5058;
+            --key-disabled: #26292d;
+            --key-disabled-ink: #a2a5aa;
+            --mode: #59432b;
+            --mode-ink: #fff0d6;
+            --mode-focus: #e8af55;
+        }
+    }
+    window.sudoku { background-color: var(--page); color: var(--ink); }
+    .play-surface { background: var(--play); border: none; }
     .home-title { font-size: 32px; font-weight: 700; }
     .tier-title { font-size: 22px; font-weight: 700; }
-    .board { background: #979797; border: 4px solid #151515; }
+    .board { background: var(--line); border: 4px solid var(--frame); }
     .board .cell {
         min-width: 0;
         min-height: 0;
@@ -33,31 +81,32 @@ _STYLE = """
         border: none;
         border-radius: 0;
         box-shadow: none;
-        background: #fdfdfd;
-        color: #151515;
+        background: var(--cell);
+        color: var(--ink);
         font-size: 26px;
         font-weight: 400;
     }
-    .board .given { background: #dedede; font-weight: 700; }
-    .board .unit-peer { background: #f8eac5; }
-    .board .given.unit-peer { background: #d3c8af; }
-    .board .selected, .board .given.selected { background: #f59d08; }
-    .board .candidate { color: #595959; font-size: 11px; font-weight: 400; }
-    .board .selected .candidate { color: #151515; }
-    .board .entry-correct { color: #2259bd; font-weight: 700; }
-    .board:focus .selected { outline: 2px solid #151515; outline-offset: -3px; }
+    .board .given { background: var(--raised); font-weight: 700; }
+    .board .unit-peer { background: var(--peer); }
+    .board .given.unit-peer { background: var(--given-peer); }
+    .board .selected, .board .given.selected { background: var(--selected); color: var(--selected-ink); }
+    .board .candidate { color: var(--candidate); font-size: 11px; font-weight: 400; }
+    .board .selected .candidate { color: var(--selected-ink); }
+    .board .entry-correct { color: var(--correct); font-weight: 700; }
+    .board .selected .entry-correct { color: var(--selected-correct); }
+    .board:focus .selected { outline: 2px solid var(--selected-ink); outline-offset: -3px; }
     .sudoku button.sudoku-key {
-        color: #151515;
-        background: #dedede;
-        border: 1px solid #979797;
+        color: var(--ink);
+        background: var(--raised);
+        border: 1px solid var(--line);
         border-radius: 4px;
         font-weight: 700;
     }
-    .sudoku button.sudoku-key:hover { background: #ededed; }
-    .sudoku button.sudoku-key:active { background: #c8c8c8; }
-    .sudoku button.sudoku-key:disabled { color: #666; background: #f1f1f1; }
-    .sudoku button.mode-key:checked { color: #fdfdfd; background: #151515; }
-    .sudoku button.mode-key:focus-visible { outline-color: #bc7400; }
+    .sudoku button.sudoku-key:hover { background: var(--key-hover); }
+    .sudoku button.sudoku-key:active { background: var(--key-active); }
+    .sudoku button.sudoku-key:disabled { color: var(--key-disabled-ink); background: var(--key-disabled); }
+    .sudoku button.mode-key:checked { color: var(--mode-ink); background: var(--mode); }
+    .sudoku button.mode-key:focus-visible { outline-color: var(--mode-focus); }
     .sudoku button.digit-key { min-width: 42px; min-height: 42px; padding: 4px; font-size: 24px; }
 """
 _ARROWS = {
@@ -83,6 +132,16 @@ def _button(label: str, **properties) -> Gtk.Button:
     button = Gtk.Button(label=label, **properties)
     button.add_css_class("sudoku-key")
     return button
+
+
+def _dark_mode_control() -> Gtk.Box:
+    label = "Dark mode"
+    control = Gtk.Box(spacing=10, margin_top=4)
+    control.append(Gtk.Label(label=label, xalign=0, hexpand=True, accessible_role=Gtk.AccessibleRole.PRESENTATION))
+    switch = Gtk.Switch(action_name="app.dark-mode", valign=Gtk.Align.CENTER)
+    switch.update_property([Gtk.AccessibleProperty.LABEL], [label])
+    control.append(switch)
+    return control
 
 
 def _confirm(parent: Gtk.Window, message: str, detail: str, action: str, confirmed: Callable[[], None]) -> None:
@@ -300,6 +359,7 @@ class _PlayView(Gtk.Frame):
         reset.connect("clicked", self._request_reset)
         actions.attach(reset, 1, 0, 1, 1)
         controls.append(actions)
+        controls.append(_dark_mode_control())
         self._panel.add_child(self._solved_panel)
         if game.solved:
             self._panel.set_visible_child(self._solved_panel)
@@ -537,6 +597,7 @@ class _HomeView(Gtk.Box):
         self._cancel_button.connect("clicked", self._cancel_wait)
         self.append(self._wait_status)
         self.append(self._cancel_button)
+        self.append(_dark_mode_control())
         self.refresh()
 
     def refresh(self) -> None:
@@ -798,11 +859,38 @@ class SudokuApplication(Gtk.Application):
         self.add_action(quit_action)
         self.set_accels_for_action("app.quit", ["<Control>q"])
         self._puzzles = load_pack()
-        style = Gtk.CssProvider()
-        style.load_from_string(_STYLE)
+        self._style = Gtk.CssProvider()
+        self._appearance_path = state_path().with_name("appearance")
+        try:
+            dark = self._appearance_path.read_bytes().strip() == b"dark"
+        except FileNotFoundError:
+            dark = False
+        except OSError as exc:
+            _LOG.warning("Could not read appearance preference: %s", exc)
+            dark = False
+        self._apply_color_scheme(dark)
+        self._style.load_from_string(_STYLE)
+        appearance = Gio.SimpleAction.new_stateful("dark-mode", None, GLib.Variant.new_boolean(dark))
+        appearance.connect("change-state", self._change_dark_mode)
+        self.add_action(appearance)
         Gtk.StyleContext.add_provider_for_display(
-            Gdk.Display.get_default(), style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+            Gdk.Display.get_default(), self._style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
         )
+
+    def _apply_color_scheme(self, dark: bool) -> None:
+        scheme = Gtk.InterfaceColorScheme.DARK if dark else Gtk.InterfaceColorScheme.LIGHT
+        Gtk.Settings.get_default().set_property("gtk-interface-color-scheme", scheme)
+        self._style.set_property("prefers-color-scheme", scheme)
+
+    def _change_dark_mode(self, action: Gio.SimpleAction, state: GLib.Variant) -> None:
+        dark = state.get_boolean()
+        self._apply_color_scheme(dark)
+        action.set_state(state)
+        try:
+            self._appearance_path.parent.mkdir(parents=True, exist_ok=True)
+            GLib.file_set_contents(str(self._appearance_path), b"dark\n" if dark else b"light\n")
+        except (OSError, GLib.Error) as exc:
+            _LOG.warning("Could not save appearance preference: %s", exc)
 
     def _request_quit(self, *_args) -> None:
         if self._window is not None:
@@ -817,6 +905,7 @@ class SudokuApplication(Gtk.Application):
     def do_shutdown(self) -> None:
         if self._window is not None:
             self._window.stop_workers()
+        Gtk.StyleContext.remove_provider_for_display(Gdk.Display.get_default(), self._style)
         Gtk.Application.do_shutdown(self)
 
 

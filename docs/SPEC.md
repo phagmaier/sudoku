@@ -54,6 +54,8 @@ A desktop app for difficult classic 9×9 Sudoku, for one player on two NixOS mac
 
 Use [the original reference image](../sudoku.png) for the layout, not as a pixel target for the styling. Keep the square board on the left and controls on the right. Center them together horizontally, letting the board grow with the available height on wide displays. Give the board a clear hierarchy: strong 3×3 boundaries, lighter cell lines, distinct given and entry typography, and legible fixed 3×3 candidate slots. Keep the selection, unit shading, Check marks, and keyboard focus distinguishable where they overlap.
 
+**Dark mode** is available on Home and during play, including fullscreen. It switches the whole app between light and dark without changing the puzzle or its selection. The app starts in light mode until changed and remembers the choice across launches.
+
 Keep the board as the focal point. Use consistent type, spacing, alignment, and control treatments across Play and Home; keep the keypad and mode switch easy to scan and avoid decorative chrome. The side panel retains the Normal/Candidate switch, 3×3 keypad, Clear, Undo, Auto Candidate, Check, Reset, Hint, and Home. Keep the board square and every control reachable when the Hyprland tile is resized.
 
 ## Responsiveness
