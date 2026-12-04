@@ -4,17 +4,12 @@ Spec: [SPEC.md](SPEC.md) · Agent guide: [AGENTS.md](../AGENTS.md)
 
 ## Status
 
-- Next: T007
-- Last done: M1-review (`ca7b92d386`)
+- Next: T008
+- Last done: T007 (`b21b088a74`)
 - Last review: `ca7b92d386`
+- For T008, refresh Home's availability from committed refills. `Session` caches available tiers; keep consumption and activation together in `Session.start`.
 
 ## M2 — Resume, refill, and get a hint
-
-- [ ] T007 — Resume an autosaved game after reopening
-  - Spec: Home and resume, Difficulty and puzzle supply
-  - Files: `src/sudoku/storage.py`, `src/sudoku/`, `tests/`
-  - Change: Store local state in an XDG state directory. Use one transactional store for the unfinished board, available puzzles, and consumed givens; import seed grids without reissuing consumed ones. Connect subsequent moves, reset, and completion to autosave.
-  - Done when: Relaunch restores the state specified for Resume, including Undo. Canceling or failing to commit a replacement preserves the saved game and the unconsumed puzzle. Corrupt or unwritable state is reported without overwriting it silently. A solved game does not reappear after relaunch.
 
 - [ ] T008 — Refill each difficulty while the app is open
   - Spec: Difficulty and puzzle supply, Home and resume · Depends on: T007
