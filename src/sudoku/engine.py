@@ -6,10 +6,9 @@ import subprocess
 from contextlib import suppress
 from dataclasses import dataclass
 from enum import Enum, StrEnum, auto
-from select import POLLIN, poll
 from selectors import EVENT_READ, PollSelector
 from tempfile import TemporaryDirectory, TemporaryFile
-from threading import Event
+from threading import Event, Thread
 from time import monotonic
 
 from sudoku.board import ALL_DIGITS, DIGIT_BITS, PEERS, UNITS_BY_CELL
@@ -31,6 +30,7 @@ _GRID = re.compile(r"[0-9]{81}")
 _MOVE = re.compile(r"([0-9]|[1-7][0-9]|80):([1-9])")
 _TECHNIQUE = re.compile(r"[A-Z][A-Z0-9_]*")
 _UNRATED_STEPS = {"BRUTE_FORCE", "GIVE_UP", "INCOMPLETE", "TEMPLATE_SET", "TEMPLATE_DEL"}
+_WORKER_CLEANUP_TIMEOUT = 0.25
 
 
 class PuzzleError(ValueError):
@@ -236,7 +236,7 @@ def _wait_for_unreaped_exit(process: subprocess.Popen, timeout: float, cancel: E
         os.close(pidfd)
 
 
-def _wait_for_group_member(pid: int, pgid: int) -> None:
+def _stop_group_member(pid: int, pgid: int, deadline: float) -> None:
     with suppress(ProcessLookupError):
         if os.getpgid(pid) != pgid:
             return
@@ -244,14 +244,16 @@ def _wait_for_group_member(pid: int, pgid: int) -> None:
         try:
             if os.getpgid(pid) == pgid:
                 signal.pidfd_send_signal(pidfd, signal.SIGKILL)
-                exited = poll()
-                exited.register(pidfd, POLLIN)
-                exited.poll()
+                remaining = deadline - monotonic()
+                if remaining > 0:
+                    with PollSelector() as exited:
+                        exited.register(pidfd, EVENT_READ)
+                        exited.select(remaining)
         finally:
             os.close(pidfd)
 
 
-def _stop_unreaped_worker_group(pgid: int) -> None:
+def _stop_unreaped_worker_group(pgid: int, deadline: float) -> None:
     try:
         os.killpg(pgid, signal.SIGKILL)
     except ProcessLookupError:
@@ -259,7 +261,18 @@ def _stop_unreaped_worker_group(pgid: int) -> None:
     with os.scandir("/proc") as processes:
         for entry in processes:
             if entry.name.isdecimal() and (pid := int(entry.name)) != pgid:
-                _wait_for_group_member(pid, pgid)
+                _stop_group_member(pid, pgid, deadline)
+
+
+def _cleanup_worker(process: subprocess.Popen) -> None:
+    deadline = monotonic() + _WORKER_CLEANUP_TIMEOUT
+    try:
+        _stop_unreaped_worker_group(process.pid, deadline)
+    finally:
+        try:
+            process.wait(timeout=max(0, deadline - monotonic()))
+        except subprocess.TimeoutExpired:
+            Thread(target=process.wait, name="sudoku-worker-reaper", daemon=True).start()
 
 
 class Engine:
@@ -278,14 +291,14 @@ class Engine:
                 TemporaryFile(mode="w+", encoding="utf-8", dir=work) as output,
                 TemporaryFile(mode="w+", encoding="utf-8", dir=work) as errors,
             ):
-                with subprocess.Popen(
+                process = subprocess.Popen(
                     [self.executable, *map(str, args)], cwd=work, stdin=subprocess.DEVNULL,
                     stdout=output, stderr=errors, start_new_session=True,
-                ) as process:
-                    try:
-                        _wait_for_unreaped_exit(process, timeout, cancel)
-                    finally:
-                        _stop_unreaped_worker_group(process.pid)
+                )
+                try:
+                    _wait_for_unreaped_exit(process, timeout, cancel)
+                finally:
+                    _cleanup_worker(process)
                 output.seek(0)
                 errors.seek(0)
                 stdout, stderr = output.read(), errors.read()

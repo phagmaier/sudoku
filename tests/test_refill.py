@@ -1,5 +1,6 @@
 import os
 import signal
+import subprocess
 import sys
 import unittest
 from contextlib import suppress
@@ -7,6 +8,7 @@ from pathlib import Path
 from queue import Queue
 from select import POLLIN, poll
 from tempfile import TemporaryDirectory
+from textwrap import dedent
 from time import monotonic, sleep
 from unittest.mock import patch
 
@@ -163,7 +165,7 @@ class RefillTests(unittest.TestCase):
         self.assertIsNone(refill.failure(hard))
         self.assertEqual(session.start(hard).puzzle.solution, SOLUTION)
 
-    def start_worker_with_child(self, session, *, on_release=None):
+    def worker_with_child(self, *, on_release=None):
         pid_file = self.root / "pids"
         release = self.root / "release"
         child_redirects = (", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL"
@@ -177,6 +179,10 @@ class RefillTests(unittest.TestCase):
             f"while not Path({str(release)!r}).exists():\n    time.sleep(0.01)\n"
             f"{on_release or ''}"
         )
+        return engine, pid_file, release
+
+    def start_worker_with_child(self, session, *, on_release=None):
+        engine, pid_file, release = self.worker_with_child(on_release=on_release)
         refill = self.refill(session, engine)
         refill.maintain()
         deadline = monotonic() + 3
@@ -195,6 +201,95 @@ class RefillTests(unittest.TestCase):
         exited = poll()
         exited.register(child_handle, POLLIN)
         return refill, pid, exited, release
+
+    def test_timeout_allows_another_tier_to_refill_before_signaled_workers_exit(self):
+        hard, extreme = Difficulty.HARD, Difficulty.EXTREME
+        missing = next(p for p in self.puzzles if p.difficulty == extreme)
+        session = Session(self.path, (p for p in self.puzzles if p.difficulty != hard and p != missing))
+        generate = Engine.generate
+
+        def generate_with_short_timeout(engine, tier, **kwargs):
+            if tier == hard:
+                kwargs["timeout"] = 1
+            return generate(engine, tier, **kwargs)
+
+        killpg = os.killpg
+        with (
+            patch.object(Engine, "generate", generate_with_short_timeout),
+            patch.object(os, "killpg") as signal_group,
+            patch.object(signal, "pidfd_send_signal"),
+        ):
+            refill, pid, child_exited, _ = self.start_worker_with_child(session)
+            try:
+                transcript = _transcript(GIVENS).replace("\tHARD\t", "\tUNFAIR\t")
+                self.executable(f"print({transcript!r})")
+                self.complete()
+                self.assertIn("timed out", refill.failure(hard))
+                signal_group.assert_any_call(pid, signal.SIGKILL)
+                self.complete()
+                self.assertEqual(session.queued(extreme), 3)
+                self.assertFalse(child_exited.poll(0))
+                refill.close()
+            finally:
+                with suppress(ProcessLookupError):
+                    killpg(pid, signal.SIGKILL)
+
+        deadline = monotonic() + 2
+        while True:
+            try:
+                os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT | os.WNOHANG)
+            except ChildProcessError:
+                break
+            self.assertLess(monotonic(), deadline, "launcher was not reaped after it exited")
+            sleep(0.01)
+
+    def test_close_preserves_saved_game_before_signaled_workers_exit(self):
+        saved = self.puzzles[0]
+        session = Session(self.path, (saved,))
+        game = session.start(saved.difficulty)
+        game.enter(7)
+        session.save()
+
+        engine, pid_file, _ = self.worker_with_child()
+        quit_app = dedent("""
+            import os
+            import signal
+            import sys
+            from pathlib import Path
+            from queue import Queue
+            from time import sleep
+            from unittest.mock import patch
+
+            from sudoku.engine import Engine
+            from sudoku.refill import Refill
+            from sudoku.storage import Session
+
+            state, executable, pid_file = sys.argv[1:]
+            ready = Path(pid_file)
+            results = Queue()
+            refill = Refill(Session(Path(state), ()), Engine(executable),
+                            results.put, lambda: None, lambda _: None)
+            with patch.object(os, "killpg"), patch.object(signal, "pidfd_send_signal"):
+                refill.maintain()
+                while not ready.exists():
+                    sleep(0.01)
+                refill.close()
+                assert results.empty()
+        """)
+        try:
+            subprocess.run([sys.executable, "-c", quit_app, str(self.path), engine.executable,
+                            str(pid_file)], check=True, timeout=3)
+            launcher, child = map(int, pid_file.read_text().split())
+            os.kill(launcher, 0)
+            os.kill(child, 0)
+            reopened = Session(self.path, ())
+            self.assertEqual(reopened.active.puzzle, saved)
+            self.assertEqual(reopened.active.digit(0), 7)
+        finally:
+            if pid_file.exists():
+                launcher, _ = map(int, pid_file.read_text().split())
+                with suppress(ProcessLookupError):
+                    os.killpg(launcher, signal.SIGKILL)
 
     def test_worker_success_cleans_up_redirected_descendant(self):
         hard = Difficulty.HARD
