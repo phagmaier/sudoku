@@ -12,8 +12,8 @@ Spec: [SPEC.md](SPEC.md) · Agent guide: [AGENTS.md](../AGENTS.md)
 
 - [ ] T016b — Eliminate the remaining presentation tail
   - Spec: Responsiveness; Verification. Depends on: T016.
-  - Evidence and recipe: [Packaged Wayland input latency](research/wayland-input-latency.md#after-t016-sqlite-writes-off-gtk). GTK dispatch and writes are no longer coupled. At 60 Hz, 127/140 idle and 87/98 refill actions met the two-refresh target. Late refill frames spent a median 29.41 ms after `wl_surface.commit`, with additional frame scheduling delay before commit.
-  - Change: Isolate the remaining pre-commit and post-commit delays before changing rendering or layout. Compare just-opened and steady-state runs; distinguish client frame scheduling, GPU buffer readiness, and compositor scheduling. Keep SQLite durability and the measurement endpoints unchanged.
+  - Status: Still open. The original 60 Hz packaged sequence met the target on 133/140 idle actions and 85/98 active-refill actions. Waiting one second reduced the tail but did not pass during refill. [T016b traces](research/wayland-input-latency.md#t016b-readiness-versus-presentation) bound buffer readiness and locate most of the cold post-commit time after it, without identifying a justified app fix.
+  - Next action: A/B Hyprland's window-open and workspace-in animations separately on the unchanged package at the normal ready signal. Compare surface-ready → render and render → presentation. Keep SQLite durability, the renderer, and the acceptance endpoints unchanged.
   - Done when: the same packaged disk-backed sequence shows at least 95% of measured actions within two refreshes both idle and during refill. Confirm resulting changes preserve the accepted-enqueue click, held arrows, rapid edits, and Resume behavior.
 
 - [ ] M4-review — Review responsiveness and regression risk

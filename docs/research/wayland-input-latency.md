@@ -54,6 +54,40 @@ Same 60 Hz output, 1876×1010 tile, Vulkan renderer, HDD state path, Hard seed a
 - Separate short refill diagnostics with `GSK_RENDERER=ngl`, `GSK_RENDERER=cairo`, and `GDK_DEBUG=no-vsync` also missed the target (29/35, 25/28, and 25/28 respectively). These are controls, not comparisons to the Vulkan baseline. No renderer or layout change was made.
 - Held Down and Up each traversed all rows in order in a 461×245 Wayland window and kept the selected row visible at the endpoints. A single burst of `8`, Delete, Ctrl+Z, Ctrl+Q persisted `8` at r1c2 with its undo history. Relaunch via the installed desktop entry and Resume restored it. The Wayland regression tests also exercise Home/Resume with a blocked writer, a failed close save followed by Retry, and replacement while an autosave is pending.
 
+## T016b: readiness versus presentation
+
+The unchanged package at `de3a7bd70d` did **not** meet the target in both conditions. Repeating the original no-delay schedule (20 idle cycles and two fresh seven-cycle refill runs) gave **133/140 (95.0%)** idle and **85/98 (86.7%)** during real refill. Those runs contained no drained samples. No app, renderer, or storage changes were made.
+
+### One-second startup control
+
+Same package, GTK 4.24.1 Vulkan, Hyprland 0.57.2 / Aquamarine 0.16.0 on i915, Samsung HDMI 1920×1080 at 60 Hz (VRR off), 1876×1010 tile, fresh HDD-backed state, and the same input cycle in both arms. Interleave cold/warm and warm/cold pairs; cold starts at the normal probe `ready` signal, and warm sleeps one second immediately after observing `ready`, before sending any input. Per arm: four fresh five-cycle idle runs and six fresh three-cycle refill runs. Require `refill=true` at the virtual request timestamp, using the probe's latest `refill` transition. Every measured refill action qualified; there were no drained actions to pool or discard.
+
+Stage durations are median / nearest-rank p95 in ms. These short fresh runs give startup behavior more weight than the original schedule above.
+
+| Condition | Within 33.33 ms | Input → presentation | Dispatch | Handler return → commit | Commit → presentation |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Cold idle | 122/140 (87.1%) | 19.06 / 39.86 | 0.45 / 1.38 | 2.06 / 15.93 | 13.71 / 29.32 |
+| Warm idle | 134/140 (95.7%) | 19.00 / 31.36 | 0.38 / 1.39 | 2.11 / 16.82 | 13.00 / 21.38 |
+| Cold refill active | 102/126 (81.0%) | 24.60 / 44.34 | 0.56 / 2.19 | 2.11 / 16.30 | 17.13 / 32.62 |
+| Warm refill active | 118/126 (93.7%) | 19.57 / 33.55 | 0.48 / 2.39 | 2.28 / 16.74 | 13.65 / 21.12 |
+
+Waiting reduced the post-commit tail but did not remove the end-to-end tail. The median return → commit and commit → presentation spans for misses were **10.14 / 28.65 ms** cold idle and **10.24 / 30.41 ms** cold refill, versus **15.77 / 18.93 ms** warm idle and **16.04 / 17.76 ms** warm refill. All ten warm first clicks met the target, but only five of the 42 cold misses were first clicks.
+
+### Where the post-commit time goes
+
+A separate short bpftrace sample matched all 126 measured actions across six fresh three-cycle runs (one idle and two refill runs per arm). Join the Wayland feedback and acquire point to the surface commit, the compositor's zero-time DRM timeline wait to that point, and `CWLSurfaceResource::commitState` to the same surface after the wait. The client buffer is usable **by** `commitState`; where the exact fence signal was unavailable, commit → `commitState` is an upper bound on buffer readiness delay, not a GPU execution time. Join `IHyprRenderer::renderMonitor` to the subsequent `drm_mode_atomic_ioctl` pageflip submission, and match its `user_data` through Aquamarine's `CDRMBackend::handlePageFlip` to the Wayland presentation timestamp. See [explicit acquire semantics](https://wayland.app/protocols/linux-drm-syncobj-v1#wp_linux_drm_syncobj_surface_v1:request:set_acquire_point) and [Hyprland's fence wait](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/helpers/sync/SyncTimeline.cpp).
+
+| Late frames in the traced sample | n | Commit → usable by (median / max ms) | Usable by → render (median ms) | Render → DRM submit (median ms) | DRM submit → presentation (median ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Cold idle | 4 | 3.01 / 5.82 | 7.87 | 0.57 | 16.66 |
+| Cold refill active | 8 | 4.10 / 6.44 | 8.62 | 0.54 | 16.71 |
+
+The cold misses spent at least **25.10 ms** idle and **25.86 ms** during refill after buffer readiness (medians), split between the wait for Hyprland to render and roughly one refresh from DRM submission to presentation. No intervening render or DRM submission was observed after the surface was usable and before the render that displayed it. On the three traced warm misses, commit → usable was at most 0.97 ms, and render began within 0.08 ms of the surface becoming usable. Handler return → commit took 13.03–18.96 ms. The traces distinguish post-latch scheduling from buffer readiness; they do not establish what caused Hyprland to choose that render time or how much of the warm pre-commit span was GTK frame-clock waiting.
+
+**Next:** On the same machine, interleave the original cold runs with a temporary Hyprland `windowsIn` animation override, then repeat separately for `workspacesIn`. Keep input timing unchanged and compare usable-buffer → render and DRM submit → presentation, not just hit rate. If neither removes the cold gap, take the joined trace and a cold reproducer to Hyprland. For any residual warm misses, trace GTK update/layout/paint phases to distinguish frame-clock waits from rendering work before considering an app change. Do not substitute the one-second wait for acceptance.
+
+The accepted-enqueue click dispatched in **1.25 ms** with **143.82 ms** left in the transaction and presented in **25.52 ms**. Held Down and Up traversed every row in order and kept the selected endpoint visible in a 461×245 window. A no-wait `8`, Delete, Ctrl+Z, Ctrl+Q burst persisted `8` and its undo history; relaunch through the installed desktop entry and Resume showed `8` selected at r1c2.
+
 ## Repeat the measurement
 
 Quit any running Sudoku first. Use the same monitor, renderer and tiling layout when comparing builds. The runner changes focus and moves the pointer in a fresh QA workspace; do not use another window while it is driving input. The launch uses a disposable systemd user scope and D-Bus session. Keep the printed disposable `XDG_STATE_HOME` and tmpfs trace paths until the comparison is complete; then remove those directories.
@@ -70,6 +104,8 @@ python tests/wayland_latency/run.py record "$package" enqueue 1
 ```
 
 Repeat `refill` with fresh runs (2–7 cycles each) to get at least 14 active samples per action. Use `python tests/wayland_latency/run.py report /dev/shm/sudoku-refill-… …` to combine those traces. The report labels samples by refill activity (generation through completion), and lists `drained` separately from the intentional `idle` control. The `enqueue` run requires both input and handler entry to occur during a transaction that goes on to accept a puzzle. Use `--strace` for a separate disk sample and `--state-root /dev/shm` for a separate tmpfs control. Compare disk to disk, not to those controls. Run `hyprctl monitors -j` to record the output mode and refresh rate.
+
+To repeat the warm diagnostic without moving the measurement endpoints, wrap `await_record` in `tests/wayland_latency/run.py`: call the original, sleep one second only after it returns a `ready` record, and return that record unchanged. Leave `record` and the report unchanged. Convert Wayland debug timestamps from wall time to monotonic time before calculating commit spans; use the protocol's hardware presentation timestamp, not the line's receipt time.
 
 Each cycle starts at r1c2 in Normal mode. Click r1c1, Right back to r1c2, enter `8`, Delete, Ctrl+Z to undo clear, Ctrl+Z to undo entry, Tab, `8` to remove candidate 8, Ctrl+Z to restore it, Tab back to Normal. The runner validates the resulting state after each action and waits until presentation before the next one. For a rapid sequence, send the keys without the per-frame wait and check mutation order, not one frame per key.
 
