@@ -84,9 +84,43 @@ A separate short bpftrace sample matched all 126 measured actions across six fre
 
 The cold misses spent at least **25.10 ms** idle and **25.86 ms** during refill after buffer readiness (medians), split between the wait for Hyprland to render and roughly one refresh from DRM submission to presentation. No intervening render or DRM submission was observed after the surface was usable and before the render that displayed it. On the three traced warm misses, commit → usable was at most 0.97 ms, and render began within 0.08 ms of the surface becoming usable. Handler return → commit took 13.03–18.96 ms. The traces distinguish post-latch scheduling from buffer readiness; they do not establish what caused Hyprland to choose that render time or how much of the warm pre-commit span was GTK frame-clock waiting.
 
-**Next:** On the same machine, interleave the original cold runs with a temporary Hyprland `windowsIn` animation override, then repeat separately for `workspacesIn`. Keep input timing unchanged and compare usable-buffer → render and DRM submit → presentation, not just hit rate. If neither removes the cold gap, take the joined trace and a cold reproducer to Hyprland. For any residual warm misses, trace GTK update/layout/paint phases to distinguish frame-clock waits from rendering work before considering an app change. Do not substitute the one-second wait for acceptance.
+These bounds motivated the separate startup animation controls below. The one-second wait was diagnostic only.
 
 The accepted-enqueue click dispatched in **1.25 ms** with **143.82 ms** left in the transaction and presented in **25.52 ms**. Held Down and Up traversed every row in order and kept the selected endpoint visible in a 461×245 window. A no-wait `8`, Delete, Ctrl+Z, Ctrl+Q burst persisted `8` and its undo history; relaunch through the installed desktop entry and Resume showed `8` selected at r1c2.
+
+### Isolating the startup animations
+
+Used the same package, GTK 4.24.1 Vulkan, Hyprland 0.57.2 / Aquamarine 0.16.0, i915, 1920×1080 at 60 Hz (VRR off), 1876×1010 tile, fresh HDD-backed Btrfs state, unchanged board cycle, and normal `ready` signal. For each animation, paired fresh launches with both settings enabled (default) and with only the named leaf disabled. Balanced which arm ran first. Each arm used four five-cycle idle launches and six three-cycle refill launches. Two workspace refill pairs were replaced after the tracer stopped early. Runtime overrides were restored after each run, including on interruption. No configuration file was changed.
+
+All 1,064 measured actions joined across the client feedback/commit/acquire point, Hyprland's zero-time acquire wait and surface latch (`CWLSurfaceResource::commitState`), the render, and a successful DRM atomic pageflip submission. The submit cookie matches Aquamarine's pageflip; its hardware timestamp matches the Wayland presentation. Exact acquire-fence signal times were unavailable: latch time is an **upper bound** on buffer-readiness time, so latch → render is a **lower bound** on buffer-ready → render. Every measured refill input had `refill=true` at the virtual request timestamp, with no drained actions. There were no intervening renders or submissions from latch to the frame that displayed it.
+
+Short runs, default / override. Stage times are nearest-rank p95 in ms across all actions, not just misses.
+
+| Only leaf disabled | Condition | Within two refreshes | Latch → render | DRM submit → presentation |
+| --- | --- | ---: | ---: | ---: |
+| `windowsIn` | Idle | 126/140 → 138/140 | 8.38 → 0.10 | 19.22 → 19.07 |
+| `windowsIn` | Active refill | 97/126 → 108/126 | 10.47 → 10.45 | 17.19 → 18.59 |
+| `workspacesIn` | Idle | 122/140 → 126/140 | 8.45 → 8.40 | 20.09 → 18.87 |
+| `workspacesIn` | Active refill | 95/126 → 97/126 | 10.50 → 13.30 | 17.52 → 18.10 |
+
+Turning off `windowsIn` removed the short-run idle latch-to-render tail: 11 of the 12 extra hits came in cycle one. It did not remove the active-refill tail: on misses, median latch → render was **8.95 ms** with defaults and **9.69 ms** with it off; median DRM submit → presentation was **16.69 / 16.68 ms**. Turning off `workspacesIn` did not remove either tail. These runs do not establish why the compositor waited to render.
+
+The full original acceptance schedule (one 20-cycle idle launch and two fresh seven-cycle refill launches per arm) used no added delay or compositor tracing. Both arms missed 95% in both conditions. All 196 refill actions across the two arms were active at input; drained: **0** in either arm.
+
+| Full acceptance at 60 Hz | Idle | Active refill |
+| --- | ---: | ---: |
+| Default compositor settings | 130/140 (92.9%) | 87/98 (88.8%) |
+| Only `windowsIn` disabled | 132/140 (94.3%) | 87/98 (88.8%) |
+
+Separate GTK frame-clock diagnostics with `windowsIn` off attached emission hooks and after-handlers to `before-paint`, `update`, `layout`, `paint`, and `after-paint`, joining by GDK frame counter. On five idle misses, median handler return → `before-paint` was **14.28 ms**, `before-paint` → `paint` **1.84 ms**, and `paint` → commit **1.04 ms**. The pre-commit time was mainly waiting for frame start, not painting. On four active-refill misses, median commit → presentation was still **29.12 ms**. No renderer, layout, or storage change was made.
+
+### Cold reproducer for Hyprland
+
+Use the [measurement environment below](#repeat-the-measurement), the package and probe at `48083b94d9` (same package as `de3a7bd70d`), and default compositor settings. The tested `windowsIn` leaf used spring `easy`, speed `4.1`, `popin 87%`; `workspacesIn` used `almostLinear`, speed `1.21`, `fade`. With the same tile and disk-backed state, repeat `GSK_RENDERER=vulkan python tests/wayland_latency/run.py record "$package" idle 1` in four fresh launches. No refill or warm-up is needed at input. Expected: visual response within 33.33 ms. Observed: **15/28** within the limit; the first Right-arrow action missed in all four launches. To reproduce the remaining refill tail with the window-open animation disabled, repeat `refill 1` in two fresh launches with only `windowsIn` temporarily off, then restore it: **6/14** within the limit, all active.
+
+The [joined trace](wayland-cold-presentation-trace.csv) records those six launches. All `_us` fields are monotonic microseconds relative to the virtual input request; `buffer_ready_by_latch_us` is an upper bound, not a fence signal. `drm_pageflip_callback_us` is the callback entry, not the presentation timestamp. For example, in default idle launch 1 the arrow took **47.805 ms**: commit at **17.35 ms**, latched by **22.08 ms**, render at **30.53 ms**, DRM submit at **31.02 ms**, then presentation. No other render or submission followed the latch before the frame that displayed it.
+
+**Next:** Use this reproducer and trace to ask Hyprland maintainers what controls the first post-latch render on this output. Repeat full acceptance at default settings against a candidate compositor change. Keep T016b open until both cohorts pass; the temporary override is not an app fix.
 
 ## Repeat the measurement
 

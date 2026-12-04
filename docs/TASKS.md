@@ -12,8 +12,8 @@ Spec: [SPEC.md](SPEC.md) · Agent guide: [AGENTS.md](../AGENTS.md)
 
 - [ ] T016b — Eliminate the remaining presentation tail
   - Spec: Responsiveness; Verification. Depends on: T016.
-  - Status: Still open. The original 60 Hz packaged sequence met the target on 133/140 idle actions and 85/98 active-refill actions. Waiting one second reduced the tail but did not pass during refill. [T016b traces](research/wayland-input-latency.md#t016b-readiness-versus-presentation) bound buffer readiness and locate most of the cold post-commit time after it, without identifying a justified app fix.
-  - Next action: A/B Hyprland's window-open and workspace-in animations separately on the unchanged package at the normal ready signal. Compare surface-ready → render and render → presentation. Keep SQLite durability, the renderer, and the acceptance endpoints unchanged.
+  - Status: Still open. The full 60 Hz sequence met the target on 130/140 idle actions and 87/98 active-refill actions with defaults, versus 132/140 and 87/98 with only `windowsIn` disabled. That override removed the short-run idle latch-to-render tail, not the active-refill tail. Disabling only `workspacesIn` did not remove either tail. Both settings were restored; no app fix was made.
+  - Next action: Review the [one-cycle Hyprland reproducer and joined trace](research/wayland-input-latency.md#cold-reproducer-for-hyprland), then report the post-latch delay upstream. On a candidate compositor fix, repeat the full default-settings idle and active-refill sequence before changing Sudoku.
   - Done when: the same packaged disk-backed sequence shows at least 95% of measured actions within two refreshes both idle and during refill. Confirm resulting changes preserve the accepted-enqueue click, held arrows, rapid edits, and Resume behavior.
 
 - [ ] M4-review — Review responsiveness and regression risk
