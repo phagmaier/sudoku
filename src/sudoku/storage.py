@@ -2,8 +2,10 @@ import os
 import sqlite3
 from collections.abc import Iterable, Iterator
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from threading import Lock
 
 from sudoku.engine import Difficulty, Puzzle, unique_solution
 from sudoku.game import Game
@@ -14,6 +16,16 @@ QUEUE_LIMIT = 3
 
 class StorageError(RuntimeError):
     pass
+
+
+@dataclass(frozen=True, slots=True)
+class Save:
+    givens: str
+    state: str | None
+
+    @classmethod
+    def capture(cls, game: Game) -> "Save":
+        return cls(game.puzzle.givens, None if game.solved else game.snapshot())
 
 
 def state_path() -> Path:
@@ -87,14 +99,14 @@ def _load_game(db: sqlite3.Connection) -> Game | None:
     return Game.restore(_puzzle(givens, difficulty, solution, score), state)
 
 
-def _save_game(db: sqlite3.Connection, game: Game) -> None:
-    if game.solved:
+def _save_game(db: sqlite3.Connection, snapshot: Save) -> None:
+    if snapshot.state is None:
         db.execute("DELETE FROM game WHERE id = 1")
     else:
         db.execute("""
             INSERT INTO game (id, givens, state) VALUES (1, ?, ?)
             ON CONFLICT (id) DO UPDATE SET givens = excluded.givens, state = excluded.state
-        """, (game.puzzle.givens, game.snapshot()))
+        """, (snapshot.givens, snapshot.state))
 
 
 def _queue_sizes(db: sqlite3.Connection) -> dict[Difficulty, int]:
@@ -124,6 +136,7 @@ def _import_seeds(db: sqlite3.Connection, puzzles: Iterable[Puzzle]) -> set[str]
 class Session:
     def __init__(self, path: Path, puzzles: Iterable[Puzzle]):
         self._path = path
+        self._writer = Lock()
         if not path.exists():
             _initialize(path)
         with _transaction(path) as db:
@@ -139,9 +152,13 @@ class Session:
             self._queued = _queue_sizes(db)
 
     @property
+    def current(self) -> Game | None:
+        return self._current
+
+    @property
     def active(self) -> Game | None:
-        if self._current is not None and not self._current.solved:
-            return self._current
+        if (game := self._current) is not None and not game.solved:
+            return game
         return None
 
     def queued(self, tier: Difficulty) -> int:
@@ -152,38 +169,39 @@ class Session:
 
     def enqueue(self, puzzle: Puzzle) -> bool:
         tier = puzzle.difficulty
-        with _transaction(self._path) as db:
-            sizes = _queue_sizes(db)
-            count = sizes.get(tier, 0)
-            inserted = count < QUEUE_LIMIT and db.execute("""
-                INSERT INTO puzzles (givens, difficulty, solution, score) VALUES (?, ?, ?, ?)
-                ON CONFLICT (givens) DO NOTHING
-            """, (puzzle.givens, tier, puzzle.solution, puzzle.score)).rowcount == 1
-            if inserted:
-                sizes[tier] = count + 1
-        self._queued = sizes
-        return inserted
+        with self._writer:
+            with _transaction(self._path) as db:
+                sizes = _queue_sizes(db)
+                count = sizes.get(tier, 0)
+                inserted = count < QUEUE_LIMIT and db.execute("""
+                    INSERT INTO puzzles (givens, difficulty, solution, score) VALUES (?, ?, ?, ?)
+                    ON CONFLICT (givens) DO NOTHING
+                """, (puzzle.givens, tier, puzzle.solution, puzzle.score)).rowcount == 1
+                if inserted:
+                    sizes[tier] = count + 1
+            self._queued = sizes
+            return inserted
 
     def start(self, tier: Difficulty, *, replace: bool = False) -> Game | None:
-        if not self.available(tier) or (self.active is not None and not replace):
-            return None
-        with _transaction(self._path) as db:
-            row = db.execute("""
-                SELECT givens, difficulty, solution, score FROM puzzles
-                WHERE difficulty = ? AND consumed = 0 ORDER BY rowid LIMIT 1
-            """, (tier,)).fetchone()
-            game = None
-            if row is not None:
-                game = Game(_puzzle(*row))
-                db.execute("UPDATE puzzles SET consumed = 1 WHERE givens = ?", (game.puzzle.givens,))
-                _save_game(db, game)
-            sizes = _queue_sizes(db)
-        self._queued = sizes
-        if game is not None:
-            self._current = game
-        return game
-
-    def save(self) -> None:
-        if self._current is not None:
+        with self._writer:
+            if not self.available(tier) or (self.active is not None and not replace):
+                return None
             with _transaction(self._path) as db:
-                _save_game(db, self._current)
+                row = db.execute("""
+                    SELECT givens, difficulty, solution, score FROM puzzles
+                    WHERE difficulty = ? AND consumed = 0 ORDER BY rowid LIMIT 1
+                """, (tier,)).fetchone()
+                game = None
+                if row is not None:
+                    game = Game(_puzzle(*row))
+                    db.execute("UPDATE puzzles SET consumed = 1 WHERE givens = ?", (game.puzzle.givens,))
+                    _save_game(db, Save.capture(game))
+                sizes = _queue_sizes(db)
+            self._queued = sizes
+            if game is not None:
+                self._current = game
+            return game
+
+    def save(self, snapshot: Save) -> None:
+        with self._writer, _transaction(self._path) as db:
+            _save_game(db, snapshot)

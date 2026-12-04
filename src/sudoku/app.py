@@ -1,7 +1,8 @@
 import sys
 from collections.abc import Callable, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 
 import gi
 
@@ -14,7 +15,7 @@ from sudoku.engine import Difficulty, Engine, EngineError, HintUnavailable, Puzz
 from sudoku.game import CheckResult, Game
 from sudoku.pack import load_pack
 from sudoku.refill import Refill
-from sudoku.storage import Session, StorageError, state_path
+from sudoku.storage import Save, Session, StorageError, state_path
 
 
 APP_ID = "io.github.phagmaier.Sudoku"
@@ -484,6 +485,7 @@ class _HomeView(Gtk.Box):
         self._refill = refill
         self._pick_tier = pick_tier
         self._waiting: Difficulty | None = None
+        self._ready: set[Difficulty] = set()
         self.append(Gtk.Picture(
             file=Gio.File.new_for_path(str(Path(__file__).with_name("sudoku.svg"))),
             can_shrink=False,
@@ -518,22 +520,23 @@ class _HomeView(Gtk.Box):
         for tier, button in self._tier_buttons.items():
             error = None
             if self._session.available(tier):
+                self._ready.add(tier)
                 label = tier
-            elif (error := self._refill.failure(tier)) is not None:
-                label = f"Retry {tier}"
             else:
-                label = f"{tier} (preparing…)"
+                self._ready.discard(tier)
+                error = self._refill.failure(tier)
+                label = f"Retry {tier}" if error is not None else f"{tier} (preparing…)"
             if button.get_label() != label:
                 button.set_label(label)
                 button.set_tooltip_text(error)
         if (tier := self._waiting) is not None:
-            if self._session.available(tier):
+            if tier in self._ready:
                 self._end_wait(f"{tier} is ready. Select it to start.")
             elif self._refill.failure(tier) is not None:
                 self._end_wait(f"{tier} isn’t ready. You can retry.")
 
     def _select_tier(self, _button: Gtk.Button, tier: Difficulty) -> None:
-        if self._session.available(tier):
+        if tier in self._ready:
             self._pick_tier(tier)
         else:
             self._waiting = tier
@@ -568,6 +571,13 @@ class _SudokuWindow(Gtk.ApplicationWindow):
         self._engine = Engine()
         self._session: Session | None = None
         self._refill: Refill | None = None
+        self._writes = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sudoku-save")
+        self._save_lock = Lock()
+        self._pending_save: Save | None = None
+        self._saving: Future | None = None
+        self._starting = False
+        self._closing = False
+        self._stopped = False
         self.connect("close-request", self._close_requested)
         self.set_default_size(790, 590)
         self.set_titlebar(Gtk.HeaderBar(title_widget=Gtk.Box()))
@@ -607,21 +617,32 @@ class _SudokuWindow(Gtk.ApplicationWindow):
         self._show_home()
 
     def _close_requested(self, _window: Gtk.Window) -> bool:
+        if self._saving is not None or self._starting:
+            self._closing = True
+            view = self._viewport.get_child()
+            if isinstance(view, _PlayView):
+                view.cancel_hint()
+            self.get_child().set_sensitive(False)
+            return True
         self.stop_workers()
         return False
 
     def stop_workers(self) -> None:
+        if self._stopped:
+            return
+        self._stopped = True
         view = self._viewport.get_child()
         if isinstance(view, _PlayView):
             view.cancel_hint()
         if self._refill is not None:
             self._refill.close()
+        self._writes.shutdown()
 
     def _retry_storage(self, _button: Gtk.Button) -> None:
         if self._session is None:
             self._load_session()
-        else:
-            self._save_game()
+        elif (game := self._session.current) is not None:
+            self._save_game(game)
 
     def _show_storage_notice(self, message: str, detail: str, action: str) -> None:
         self._storage_status.set_label(message)
@@ -629,14 +650,45 @@ class _SudokuWindow(Gtk.ApplicationWindow):
         self._storage_retry.set_label(action)
         self._storage_notice.set_visible(True)
 
-    def _save_game(self) -> None:
+    def _save_game(self, game: Game) -> None:
+        if self._starting or self._stopped or game is not self._session.current:
+            return
+        snapshot = Save.capture(game)
+        with self._save_lock:
+            scheduled = self._pending_save is not None
+            self._pending_save = snapshot
+        if not scheduled:
+            self._saving = self._writes.submit(self._write_pending_save)
+            self._saving.add_done_callback(lambda future: GLib.idle_add(self._finish_save, future))
+
+    def _write_pending_save(self) -> None:
+        with self._save_lock:
+            snapshot, self._pending_save = self._pending_save, None
+        self._session.save(snapshot)
+
+    def _finish_save(self, future: Future) -> None:
+        if self._stopped or future is not self._saving:
+            return
+        self._saving = None
         try:
-            self._session.save()
+            future.result()
         except StorageError as exc:
             self._show_storage_notice("Could not save your latest changes. Retry before closing Sudoku.",
                                       str(exc), "Retry save")
+            if not self._starting:
+                self._finish_close(False)
         else:
             self._storage_notice.set_visible(False)
+            if not self._starting:
+                self._finish_close(True)
+
+    def _finish_close(self, success: bool) -> None:
+        if self._closing:
+            self._closing = False
+            if success:
+                self.close()
+            else:
+                self.get_child().set_sensitive(True)
 
     def _queue_focus_scroll(self, *_signal_args) -> None:
         clock = self.get_frame_clock()
@@ -671,25 +723,43 @@ class _SudokuWindow(Gtk.ApplicationWindow):
         )
 
     def _start(self, tier: Difficulty, *, replace: bool = False) -> None:
+        if self._starting or self._closing:
+            return
+        self._starting = True
+        self.get_child().set_sensitive(False)
+        future = self._writes.submit(self._session.start, tier, replace=replace)
+        future.add_done_callback(lambda done: GLib.idle_add(self._finish_start, done))
+
+    def _finish_start(self, future: Future) -> None:
+        if self._stopped:
+            return
+        self._starting = False
+        self.get_child().set_sensitive(True)
         try:
-            game = self._session.start(tier, replace=replace)
+            game = future.result()
         except StorageError as exc:
             Gtk.AlertDialog(
                 message="Could not start the puzzle.",
                 detail=f"Your saved game and puzzle supply were not changed. Try again.\n\n{exc}",
                 modal=True,
             ).show(self)
+            self._finish_close(False)
             return
         if game is not None:
+            self._saving = None
             self._storage_notice.set_visible(False)
             self._show_game(game)
             self._refill.maintain()
         else:
             self._refresh_home()
+        self._finish_close(True)
 
     def _show_game(self, game: Game) -> None:
+        if self._starting or game is not self._session.current:
+            return
         self._refill.cancel_request()
-        view = _PlayView(game, self._engine, self._show_home, self._save_game, self._queue_focus_scroll)
+        view = _PlayView(game, self._engine, self._show_home, lambda: self._save_game(game),
+                         self._queue_focus_scroll)
         self._viewport.set_child(view)
         view.focus_board()
 
@@ -699,7 +769,7 @@ class SudokuApplication(Gtk.Application):
         Gtk.Application.do_startup(self)
         self._window: _SudokuWindow | None = None
         quit_action = Gio.SimpleAction.new("quit", None)
-        quit_action.connect("activate", lambda *_: self.quit())
+        quit_action.connect("activate", self._request_quit)
         self.add_action(quit_action)
         self.set_accels_for_action("app.quit", ["<Control>q"])
         self._puzzles = load_pack()
@@ -708,6 +778,10 @@ class SudokuApplication(Gtk.Application):
         Gtk.StyleContext.add_provider_for_display(
             Gdk.Display.get_default(), style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
         )
+
+    def _request_quit(self, *_args) -> None:
+        if self._window is not None:
+            self._window.close()
 
     def do_activate(self) -> None:
         window = self.get_active_window()

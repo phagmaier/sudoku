@@ -58,30 +58,27 @@ class Refill:
         self._worker.start()
 
     def _generate(self, tier: Difficulty) -> None:
-        puzzle = None
         error = None
         try:
             batch = self._engine.generate(tier, count=1, attempts=128, timeout=5, cancel=self._stop)
-            if batch:
+            if self._stop.is_set():
+                return
+            if not batch:
+                error = "No new puzzle was found."
+            else:
                 (puzzle,) = batch
-        except (EngineError, PuzzleError) as exc:
+                if not self._session.enqueue(puzzle) and self._session.queued(tier) < QUEUE_LIMIT:
+                    error = "This puzzle has already been supplied."
+        except (EngineError, PuzzleError, StorageError) as exc:
             error = str(exc)
         if not self._stop.is_set():
-            self._dispatch(lambda: self._finish(tier, puzzle, error))
+            self._dispatch(lambda: self._finish(tier, error))
 
-    def _finish(self, tier: Difficulty, puzzle: Puzzle | None, error: str | None) -> None:
+    def _finish(self, tier: Difficulty, error: str | None) -> None:
         if self._stop.is_set():
             return
         self._worker = None
         self._running = None
-        if puzzle is not None:
-            try:
-                if not self._session.enqueue(puzzle) and self._session.queued(tier) < QUEUE_LIMIT:
-                    error = "This puzzle has already been supplied."
-            except StorageError as exc:
-                error = str(exc)
-        elif error is None:
-            error = "No new puzzle was found."
         if error is not None:
             self._failed[tier] = error
             if self._session.available(tier):

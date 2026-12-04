@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 
 from sudoku.engine import Difficulty
 from sudoku.pack import load_pack
-from sudoku.storage import Session, StorageError
+from sudoku.storage import Save, Session, StorageError
 
 
 class StorageTests(unittest.TestCase):
@@ -39,7 +39,7 @@ class StorageTests(unittest.TestCase):
         game.select(2)
         game.candidate_mode = True
         game.check()
-        session.save()
+        session.save(Save.capture(game))
 
         resumed = self.open_session().active
         self.assertEqual(resumed.puzzle, self.puzzles[0])
@@ -70,7 +70,7 @@ class StorageTests(unittest.TestCase):
         session = self.open_session()
         game = session.start(Difficulty.HARD)
         game.enter(7)
-        session.save()
+        session.save(Save.capture(game))
         self.assertIsNone(session.start(Difficulty.EXTREME))
         with closing(sqlite3.connect(self.path)) as reader:
             reader.execute("BEGIN")
@@ -111,10 +111,10 @@ class StorageTests(unittest.TestCase):
             reader.execute("BEGIN")
             reader.execute("SELECT name FROM sqlite_schema").fetchall()
             with self.assertRaises(StorageError):
-                session.save()
+                session.save(Save.capture(game))
         self.assertEqual(game.digit(0), 7)
         self.assertEqual(self.open_session().active.digit(0), 0)
-        session.save()
+        session.save(Save.capture(game))
         self.assertEqual(self.open_session().active.digit(0), 7)
 
     def test_completion_removes_save_and_reset_of_solved_board_restores_same_grid(self):
@@ -125,11 +125,11 @@ class StorageTests(unittest.TestCase):
             if not game.is_given(cell):
                 game.select(cell)
                 game.enter(int(digit))
-        session.save()
+        session.save(Save.capture(game))
         self.assertIsNone(self.open_session().active)
 
         game.reset()
-        session.save()
+        session.save(Save.capture(game))
         reopened = self.open_session()
         reset = reopened.active
         self.assertEqual(reset.puzzle, self.puzzles[0])

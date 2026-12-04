@@ -2,8 +2,9 @@ import importlib.machinery
 import json
 import os
 import sys
+from contextlib import contextmanager
 from functools import wraps
-from threading import local
+from threading import get_native_id, local
 from time import monotonic_ns
 
 
@@ -16,9 +17,10 @@ def log(kind, *values):
 
 
 def instrument(app):
+    from sudoku import storage
     from sudoku.game import Game
     from sudoku.refill import Refill
-    from sudoku.storage import QUEUE_LIMIT, Session, _transaction, state_path
+    from sudoku.storage import QUEUE_LIMIT, Save, Session, _transaction, state_path
 
     mode = os.environ['SUDOKU_LATENCY_MODE']
     path = state_path()
@@ -29,7 +31,7 @@ def instrument(app):
     if game.puzzle.givens != '000000090002500080960002000000810600000005000308024050543000000010000008070060000':
         raise RuntimeError('The scripted move sequence requires the original Hard seed')
     game.select(1)
-    session.save()
+    session.save(Save.capture(game))
     if mode == 'refill':
         with _transaction(path) as db:
             db.execute('UPDATE puzzles SET consumed = 1')
@@ -39,15 +41,27 @@ def instrument(app):
     pending = []
     ready = False
 
-    def span(owner, name, *, storage=False):
+    @contextmanager
+    def timed_transaction(path):
+        enqueuing = getattr(context, 'enqueuing', False)
+        with _transaction(path) as db:
+            if enqueuing:
+                start = now()
+                log('enqueue_start', start)
+            yield db
+        if enqueuing:
+            context.enqueue_transaction = start, now()
+
+    def span(owner, name, *, storage=False, label=None):
         original = getattr(owner, name)
 
         @wraps(original)
         def measure(*args, **kwargs):
             row = getattr(context, 'row', None)
             start = now()
-            if storage and name == 'enqueue':
-                log('enqueue_start', start)
+            enqueue = storage and name == 'enqueue'
+            if enqueue:
+                context.enqueuing = True
             success = False
             try:
                 result = original(*args, **kwargs)
@@ -56,14 +70,20 @@ def instrument(app):
             finally:
                 end = now()
                 if row is not None:
-                    row[name] = end - start
+                    row[label or name] = end - start
                 if storage:
-                    log(name, start, end, success, result if success else None)
+                    log(name, start, end, success, result if success else None, get_native_id())
+                if enqueue:
+                    context.enqueuing = False
+                    if success and result:
+                        log('accepted_enqueue', *context.enqueue_transaction)
 
         setattr(owner, name, measure)
 
+    storage._transaction = timed_transaction
     span(Session, 'save', storage=True)
     span(Session, 'enqueue', storage=True)
+    span(app._SudokuWindow, '_save_game', label='handoff')
     span(Game, 'snapshot')
     maintain = Refill.maintain
     finish = Refill._finish
@@ -75,11 +95,11 @@ def instrument(app):
         if self._worker is not None and self._worker is not previous:
             log('refill', start, True)
 
-    def refill_finish(self, tier, puzzle, error):
+    def refill_finish(self, tier, error):
         start = now()
         log('refill', start, False)
         try:
-            return finish(self, tier, puzzle, error)
+            return finish(self, tier, error)
         finally:
             log('refill_finish', start, now())
 

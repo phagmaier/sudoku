@@ -127,7 +127,8 @@ def record(args):
     workspace = f'name:{work.name}'
     original = inspect('activeworkspace')
     restore = str(original['id']) if original['id'] > 0 else f"name:{original['name']}"
-    trace = ['strace', '-tttTy', '-e', 'trace=fdatasync,fsync', '-o', str(work / 'sync')] if args.strace else []
+    trace = (['strace', '-f', '-tttTy', '-e', 'trace=fdatasync,fsync', '-o', str(work / 'sync')]
+             if args.strace else [])
     wire_env = dict(os.environ, WAYLAND_DEBUG='client', NO_COLOR='1')
     app_env = dict(wire_env, XDG_STATE_HOME=savedir, GDK_BACKEND='wayland',
                    PYTHONPATH=str(Path(__file__).resolve().parent),
@@ -197,6 +198,8 @@ def stats(values):
 
 def report(paths):
     groups = defaultdict(list)
+    transactions = defaultdict(list)
+    enqueue_dispatch = []
     for path in paths:
         mode, cycles = json.loads((path / 'complete').read_text())
         protocol = (path / 'app').read_text()
@@ -215,8 +218,10 @@ def report(paths):
             events[kind].append(values)
         saves = events['save']
         enqueues = events['enqueue']
-        if not saves or any(not success for _, _, success, _ in saves + enqueues):
+        if not saves or any(not success for _, _, success, _, _ in saves + enqueues):
             raise ValueError(f'Missing or failed persistence in {path}')
+        for operation in ('save', 'enqueue', 'refill_finish'):
+            transactions[operation].extend(end - begin for begin, end, *_ in events[operation])
         transitions = sorted(events['refill'])
         finishes = events['refill_finish']
         frames = [row for row, in events['frame']]
@@ -226,25 +231,34 @@ def report(paths):
             start, end, paint, present = (row[k] for k in ('start', 'end', 'paint', 'present'))
             if state(row) != EXPECTED[label] or present not in stamps or not sent <= start <= end <= present:
                 raise ValueError(f'Unmatched presentation or state for {label} in {path}: {row}')
-            if mode == 'enqueue' and not any(begin <= sent <= finish and accepted
-                                             for begin, finish, _, accepted in enqueues):
-                raise ValueError(f'Input did not overlap an accepted enqueue in {path}')
+            if mode == 'enqueue':
+                finish = next((finish for begin, finish in events['accepted_enqueue']
+                               if begin <= sent <= start < finish), None)
+                if finish is None:
+                    raise ValueError(f'Input and handler did not overlap an accepted enqueue in {path}')
+                enqueue_dispatch.append(finish - start)
             if label.startswith('prep-'):
                 continue
-            save = row.get('save', 0)
+            handoff = row.get('handoff', 0)
             kind = activity(mode, transitions, finishes, sent, present)
             groups[kind, label].append((
-                present - sent, start - sent, end - start - save, save, row.get('snapshot', 0),
+                present - sent, start - sent, end - start - handoff, handoff, row.get('snapshot', 0),
                 paint - end if paint <= present else None, present - paint if paint <= present else None,
                 present - sent <= 2 * stamps[present] / 1000,
             ))
-    print('ms as median/p95: visible, dispatch, handler without save, save, snapshot, after-paint, presentation')
+    print('ms as median/p95: visible, dispatch, handler without handoff, handoff, snapshot, after-paint, presentation')
     for (kind, label), rows in sorted(groups.items()):
         *stages, paints, presentation, within = zip(*rows)
         metrics = '  '.join(stats(col) for col in (*stages, paints, presentation))
         late = paints.count(None)
         print(f'{kind:7} {label:14} n={len(rows):2} {metrics}  within target: {sum(within)}/{len(rows)}'
               + (f'; paint split unavailable: {late}' if late else ''))
+    for operation, spans in transactions.items():
+        if spans:
+            print(f'{operation}: n={len(spans)} median/p95 {stats(spans)} ms')
+    if enqueue_dispatch:
+        print('Accepted enqueue still running at handler entry: '
+              f'median/p95 {stats(enqueue_dispatch)} ms')
 
 
 def main():

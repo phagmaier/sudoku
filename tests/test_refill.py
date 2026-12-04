@@ -15,7 +15,7 @@ from unittest.mock import patch
 from sudoku.engine import Difficulty, Engine
 from sudoku.pack import load_pack
 from sudoku.refill import Refill
-from sudoku.storage import Session
+from sudoku.storage import Save, Session
 from tests.test_engine import GIVENS, SOLUTION, _transcript
 
 
@@ -53,17 +53,17 @@ class RefillTests(unittest.TestCase):
         session = Session(self.path, (self.puzzles[0], self.puzzles[3]))
         current = session.start(hard)
         current.enter(7)
-        session.save()
+        session.save(Save.capture(current))
         refill = self.refill(session, self.executable(f"print({_transcript(GIVENS)!r})"))
-        refill.request(hard)
-        completed = self.results.get(timeout=3)
         self.assertFalse(session.available(hard))
         self.assertTrue(session.available(extreme))
+        refill.request(hard)
         refill.cancel_request()
-        completed()
+        self.complete()
 
         self.assertIs(session.active, current)
         self.assertTrue(session.available(hard))
+        refill.close()
         reopened = Session(self.path, ())
         self.assertEqual(reopened.active.digit(0), 7)
         self.assertEqual(reopened.start(hard, replace=True).puzzle.givens, GIVENS)
@@ -248,7 +248,7 @@ class RefillTests(unittest.TestCase):
         session = Session(self.path, (saved,))
         game = session.start(saved.difficulty)
         game.enter(7)
-        session.save()
+        session.save(Save.capture(game))
 
         engine, pid_file, _ = self.worker_with_child()
         quit_app = dedent("""
