@@ -19,9 +19,10 @@ Spec: [SPEC.md](SPEC.md) · Agent guide: [AGENTS.md](../AGENTS.md)
 
 - [ ] T016 — Remove the measured delay from board input
   - Spec: Responsiveness; Home and resume; Verification. Depends on: T015.
-  - Files: paths identified by T015; use the related GTK, game, or storage tests.
-  - Change: Fix the measured bottleneck without rewriting the app or trading away save behavior.
-  - Done when: the same packaged Wayland sequence shows improved feedback on the affected actions and meets the responsiveness target; held arrows and rapid edits do not lose or reorder input. If the save path changes, verify last-action Resume after Home and quit, failed-save retry, and puzzle activation/consumption consistency. If T015 could not reproduce a delay, resolve its recorded uncertainty before editing.
+  - Files: `src/sudoku/app.py`, `src/sudoku/refill.py`, `src/sudoku/storage.py`, and their focused tests.
+  - Evidence: [Packaged Wayland baseline and recipe](research/wayland-input-latency.md). At 60 Hz, every measured action missed 33.33 ms. Main-thread SQLite commits dominate input saves; refill enqueue on the same thread also stalls dispatch. Serialization and board updates are not the first target.
+  - Change: Move those durable writes off the GTK thread with ordered persistence and safe handoffs; keep Home/quit/Resume, failed-save retry, and atomic puzzle activation/consumption intact. Keep generation off-thread and GTK calls on-thread. Do not weaken SQLite durability to meet the timing target.
+  - Done when: the same packaged disk-backed sequence shows improved feedback and meets the two-refresh target, idle and during refill. Also send a click during an accepted refill enqueue and verify the enqueue no longer blocks its dispatch. Held arrows and rapid edits do not lose or reorder input. Verify last-action Resume after Home and quit, failed-save retry, and puzzle activation/consumption consistency. If a presentation tail remains after removing the measured I/O stalls, measure its stage before changing rendering or layout.
 
 - [ ] M4-review — Review responsiveness and regression risk
   - Range: Last review through HEAD. Check that the timing compares equivalent builds and that the fix preserves gameplay, save behavior, and worker isolation. Retain the measurement recipe and result for M5.
