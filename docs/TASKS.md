@@ -4,13 +4,14 @@ Spec: [SPEC.md](SPEC.md) · Agent guide: [AGENTS.md](../AGENTS.md)
 
 ## Status
 
-- Next: M3-review
-- Last done: T013 (`5ec996b19c`)
-- Last review: `acd8d67b19`
+- Next: T014
+- Last done: M3-review (`b044187350`)
+- Last review: `b044187350`
 
-## M3 — Hint and generation hardening
+## Worker shutdown
 
-- [ ] M3-review — Verify hint preference and generation recovery
-  - Verify: use the review-changes skill over the range since Last review. Run the new hint and refill fixtures against the packaged app on Wayland, including a partially stocked timeout and app exit during generation.
-  - For packaged elimination QA, seed an isolated session with `ELIMINATION_PUZZLE` from `tests/test_engine.py` and a positive test-only score. The fixture is unrated and must not be added to the launch pack.
-  - For the packaged alternate-elimination case, use the board and exclusions from `test_hint_finds_an_alternate_when_all_first_matches_are_excluded` in `tests/test_engine.py`, also in an isolated session with a test-only score.
+- [ ] T014 — Bound worker cleanup when Linux delays process exit
+  - Spec: [Difficulty and puzzle supply](SPEC.md#difficulty-and-puzzle-supply) · Files: `src/sudoku/engine.py`, `src/sudoku/refill.py`, `tests/test_refill.py`
+  - Problem: `poll()` waits indefinitely for a signaled helper to exit, and `Popen` also waits for the launcher on context exit. If Linux delays exit during uninterruptible I/O, a worker timeout can stall other refills and closing the app can block on the refill thread.
+  - Done when: cleanup has a bounded wait even if a signaled launcher or helper cannot exit promptly; other tiers can refill and the app can quit without changing the saved game. Preserve process-group signaling before reaping the launcher and verify the delayed-exit case with a deterministic fixture.
+  - For packaged worker injection, run `bin/.sudoku-wrapped` from the built package inside `nix develop` with `SUDOKU_HODOKU` set to the fixture and an isolated `XDG_STATE_HOME`. The public `bin/sudoku` wrapper pins HoDoKu and overrides that variable.
