@@ -6,12 +6,13 @@ import gi
 
 gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gdk, Gio, Gtk
+from gi.repository import Gdk, Gio, GLib, Gtk
 
 from sudoku.board import PEERS
-from sudoku.engine import Difficulty
+from sudoku.engine import Difficulty, Engine
 from sudoku.game import CheckResult, Game
 from sudoku.pack import load_pack
+from sudoku.refill import Refill
 from sudoku.storage import Session, StorageError, state_path
 
 
@@ -389,11 +390,102 @@ class _PlayView(Gtk.Box):
         return True
 
 
+class _HomeView(Gtk.Box):
+    def __init__(self, session: Session | None, refill: Refill | None,
+                 show_game: Callable[[Game], None], pick_tier: Callable[[Difficulty], None]):
+        super().__init__(
+            orientation=Gtk.Orientation.VERTICAL,
+            spacing=14,
+            halign=Gtk.Align.CENTER,
+            valign=Gtk.Align.CENTER,
+            margin_top=24,
+            margin_bottom=24,
+            margin_start=24,
+            margin_end=24,
+        )
+        self._session = session
+        self._refill = refill
+        self._pick_tier = pick_tier
+        self._waiting: Difficulty | None = None
+        self.append(Gtk.Picture(
+            file=Gio.File.new_for_path(str(Path(__file__).with_name("sudoku.svg"))),
+            can_shrink=False,
+            halign=Gtk.Align.CENTER,
+            accessible_role=Gtk.AccessibleRole.PRESENTATION,
+        ))
+        self.append(Gtk.Label(label="Sudoku", css_classes=["home-title"]))
+        if session is not None and (game := session.active) is not None:
+            game.clear_check()
+            resume = _button("Resume")
+            resume.connect("clicked", lambda _: show_game(game))
+            self.append(resume)
+        self._tier_buttons = {}
+        for tier in Difficulty:
+            button = _button(tier, sensitive=session is not None)
+            button.connect("clicked", self._select_tier, tier)
+            self.append(button)
+            self._tier_buttons[tier] = button
+        self._wait_status = Gtk.Label(
+            wrap=True, max_width_chars=30, justify=Gtk.Justification.CENTER,
+            accessible_role=Gtk.AccessibleRole.STATUS, visible=False,
+        )
+        self._cancel_button = _button("Cancel wait", visible=False)
+        self._cancel_button.connect("clicked", self._cancel_wait)
+        self.append(self._wait_status)
+        self.append(self._cancel_button)
+        self.refresh()
+
+    def refresh(self) -> None:
+        if self._session is None:
+            return
+        for tier, button in self._tier_buttons.items():
+            error = None
+            if self._session.available(tier):
+                label = tier
+            elif (error := self._refill.failure(tier)) is not None:
+                label = f"Retry {tier}"
+            else:
+                label = f"{tier} (preparing…)"
+            if button.get_label() != label:
+                button.set_label(label)
+                button.set_tooltip_text(error)
+        if (tier := self._waiting) is not None:
+            if self._session.available(tier):
+                self._end_wait(f"{tier} is ready. Select it to start.")
+            elif self._refill.failure(tier) is not None:
+                self._end_wait(f"{tier} isn’t ready. You can retry.")
+
+    def _select_tier(self, _button: Gtk.Button, tier: Difficulty) -> None:
+        if self._session.available(tier):
+            self._pick_tier(tier)
+        else:
+            self._waiting = tier
+            self._wait_status.set_label(f"Preparing a {tier} puzzle.")
+            self._wait_status.set_visible(True)
+            self._cancel_button.set_visible(True)
+            self._refill.request(tier)
+            self.refresh()
+
+    def _cancel_wait(self, _button: Gtk.Button) -> None:
+        self._refill.cancel_request()
+        self._end_wait("")
+
+    def _end_wait(self, message: str) -> None:
+        if self._cancel_button.has_focus():
+            self._tier_buttons[self._waiting].grab_focus()
+        self._waiting = None
+        self._cancel_button.set_visible(False)
+        self._wait_status.set_label(message)
+        self._wait_status.set_visible(bool(message))
+
+
 class _SudokuWindow(Gtk.ApplicationWindow):
     def __init__(self, application: Gtk.Application, open_session: Callable[[], Session]):
         super().__init__(application=application, title="Sudoku")
         self._open_session = open_session
         self._session: Session | None = None
+        self._refill: Refill | None = None
+        self.connect("close-request", self._close_requested)
         self.set_default_size(790, 590)
         self.set_titlebar(Gtk.HeaderBar(title_widget=Gtk.Box()))
         self.add_css_class("sudoku")
@@ -426,7 +518,17 @@ class _SudokuWindow(Gtk.ApplicationWindow):
                                       str(exc), "Retry loading")
         else:
             self._storage_notice.set_visible(False)
+            self._refill = Refill(self._session, Engine(), GLib.idle_add, self._refresh_home)
+            self._refill.maintain()
         self._show_home()
+
+    def _close_requested(self, _window: Gtk.Window) -> bool:
+        self.stop_refill()
+        return False
+
+    def stop_refill(self) -> None:
+        if self._refill is not None:
+            self._refill.close()
 
     def _retry_storage(self, _button: Gtk.Button) -> None:
         if self._session is None:
@@ -465,39 +567,12 @@ class _SudokuWindow(Gtk.ApplicationWindow):
             self._viewport.scroll_to(target, None)
 
     def _show_home(self) -> None:
-        home = Gtk.Box(
-            orientation=Gtk.Orientation.VERTICAL,
-            spacing=14,
-            halign=Gtk.Align.CENTER,
-            valign=Gtk.Align.CENTER,
-            margin_top=24,
-            margin_bottom=24,
-            margin_start=24,
-            margin_end=24,
-        )
-        mark = Gtk.Picture(
-            file=Gio.File.new_for_path(str(Path(__file__).with_name("sudoku.svg"))),
-            can_shrink=False,
-            halign=Gtk.Align.CENTER,
-            accessible_role=Gtk.AccessibleRole.PRESENTATION,
-        )
-        title = Gtk.Label(label="Sudoku")
-        title.add_css_class("home-title")
-        home.append(mark)
-        home.append(title)
-        session = self._session
-        if session is not None and (game := session.active) is not None:
-            game.clear_check()
-            resume = _button("Resume")
-            resume.connect("clicked", lambda _: self._show_game(game))
-            home.append(resume)
-        for tier in Difficulty:
-            available = session is not None and session.available(tier)
-            label = f"{tier} (none left)" if session is not None and not available else tier
-            button = _button(label, sensitive=available)
-            button.connect("clicked", lambda _, difficulty=tier: self._pick_tier(difficulty))
-            home.append(button)
-        self._viewport.set_child(home)
+        self._viewport.set_child(_HomeView(self._session, self._refill, self._show_game, self._pick_tier))
+
+    def _refresh_home(self) -> None:
+        view = self._viewport.get_child()
+        if isinstance(view, _HomeView):
+            view.refresh()
 
     def _pick_tier(self, tier: Difficulty) -> None:
         if self._session.active is None:
@@ -521,8 +596,12 @@ class _SudokuWindow(Gtk.ApplicationWindow):
         if game is not None:
             self._storage_notice.set_visible(False)
             self._show_game(game)
+            self._refill.maintain()
+        else:
+            self._refresh_home()
 
     def _show_game(self, game: Game) -> None:
+        self._refill.cancel_request()
         view = _PlayView(game, self._show_home, self._save_game)
         self._viewport.set_child(view)
         view.focus_board()
@@ -531,6 +610,7 @@ class _SudokuWindow(Gtk.ApplicationWindow):
 class SudokuApplication(Gtk.Application):
     def do_startup(self) -> None:
         Gtk.Application.do_startup(self)
+        self._window: _SudokuWindow | None = None
         quit_action = Gio.SimpleAction.new("quit", None)
         quit_action.connect("activate", lambda *_: self.quit())
         self.add_action(quit_action)
@@ -545,8 +625,13 @@ class SudokuApplication(Gtk.Application):
     def do_activate(self) -> None:
         window = self.get_active_window()
         if window is None:
-            window = _SudokuWindow(self, lambda: Session(state_path(), self._puzzles))
+            window = self._window = _SudokuWindow(self, lambda: Session(state_path(), self._puzzles))
         window.present()
+
+    def do_shutdown(self) -> None:
+        if self._window is not None:
+            self._window.stop_refill()
+        Gtk.Application.do_shutdown(self)
 
 
 def main() -> int:

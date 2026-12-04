@@ -1,10 +1,14 @@
 import os
 import re
 import secrets
+import signal
 import subprocess
+from contextlib import suppress
 from dataclasses import dataclass
 from enum import StrEnum
 from tempfile import TemporaryDirectory
+from threading import Event
+from time import monotonic
 
 from sudoku.board import ALL_DIGITS, PEERS, UNITS_BY_CELL
 
@@ -176,25 +180,47 @@ def _admit(report, steps, difficulty, *, givens=None, solution=None):
     return Puzzle(difficulty, reported_givens, solution, score)
 
 
+def _communicate(process: subprocess.Popen, timeout: float, cancel: Event | None):
+    if cancel is None:
+        return process.communicate(timeout=timeout)
+    deadline = monotonic() + timeout
+    while not cancel.is_set():
+        remaining = deadline - monotonic()
+        try:
+            return process.communicate(timeout=max(0, min(remaining, 0.1)))
+        except subprocess.TimeoutExpired:
+            if remaining <= 0.1:
+                raise
+    raise EngineError("HoDoKu generation canceled")
+
+
 class Engine:
     def __init__(self, executable: str | None = None):
         command = executable or os.environ.get("SUDOKU_HODOKU", "sudoku-hodoku")
         self.executable = os.path.abspath(command) if os.path.dirname(command) else command
 
-    def _run(self, args, timeout):
-        with TemporaryDirectory(prefix="sudoku-hodoku-") as work:
-            try:
-                result = subprocess.run(
-                    [self.executable, *map(str, args)], cwd=work, stdin=subprocess.DEVNULL,
-                    capture_output=True, text=True, encoding="utf-8", timeout=timeout,
-                )
-            except subprocess.TimeoutExpired as exc:
-                raise EngineError(f"HoDoKu timed out after {timeout:g}s") from exc
-            except (OSError, UnicodeError) as exc:
-                raise EngineError(f"could not run HoDoKu: {exc}") from exc
-        if result.returncode != 0:
-            raise EngineError(f"HoDoKu exited with status {result.returncode}: {result.stderr.strip()}")
-        return tuple(_reports(result.stdout))
+    def _run(self, args, timeout, cancel=None):
+        if cancel is not None and cancel.is_set():
+            raise EngineError("HoDoKu generation canceled")
+        try:
+            with TemporaryDirectory(prefix="sudoku-hodoku-") as work, subprocess.Popen(
+                [self.executable, *map(str, args)], cwd=work, stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                start_new_session=True,
+            ) as process:
+                try:
+                    stdout, stderr = _communicate(process, timeout, cancel)
+                finally:
+                    if process.returncode is None:
+                        with suppress(ProcessLookupError):
+                            os.killpg(process.pid, signal.SIGKILL)
+        except subprocess.TimeoutExpired as exc:
+            raise EngineError(f"HoDoKu timed out after {timeout:g}s") from exc
+        except (OSError, UnicodeError) as exc:
+            raise EngineError(f"could not run HoDoKu: {exc}") from exc
+        if process.returncode != 0:
+            raise EngineError(f"HoDoKu exited with status {process.returncode}: {stderr.strip()}")
+        return tuple(_reports(stdout))
 
     def rate(self, givens: str, difficulty: Difficulty, *, timeout: float = 5) -> Puzzle:
         solution = unique_solution(givens)
@@ -207,12 +233,12 @@ class Engine:
         return _admit(report, steps, difficulty, givens=givens, solution=solution)
 
     def generate(self, difficulty: Difficulty, *, count: int, attempts: int, timeout: float,
-                 seed: int | None = None) -> tuple[Puzzle, ...]:
+                 seed: int | None = None, cancel: Event | None = None) -> tuple[Puzzle, ...]:
         if not 1 <= count <= attempts:
             raise ValueError("generation requires 1 <= count <= attempts")
         if seed is None:
             seed = secrets.randbits(48)
-        reports = self._run(("generate", _ENGINE_TIERS[difficulty], count, attempts, seed), timeout)
+        reports = self._run(("generate", _ENGINE_TIERS[difficulty], count, attempts, seed), timeout, cancel)
         if len(reports) > count:
             raise EngineError("too many HoDoKu generation results")
         puzzles = tuple(_admit(report, steps, difficulty) for report, steps in reports)

@@ -9,6 +9,9 @@ from sudoku.engine import Difficulty, Puzzle, unique_solution
 from sudoku.game import Game
 
 
+QUEUE_LIMIT = 3
+
+
 class StorageError(RuntimeError):
     pass
 
@@ -94,8 +97,10 @@ def _save_game(db: sqlite3.Connection, game: Game) -> None:
         """, (game.puzzle.givens, game.snapshot()))
 
 
-def _available_tiers(db: sqlite3.Connection) -> set[Difficulty]:
-    return {Difficulty(tier) for tier, in db.execute("SELECT DISTINCT difficulty FROM puzzles WHERE consumed = 0")}
+def _queue_sizes(db: sqlite3.Connection) -> dict[Difficulty, int]:
+    return {Difficulty(tier): count for tier, count in db.execute(
+        "SELECT difficulty, COUNT(*) FROM puzzles WHERE consumed = 0 GROUP BY difficulty",
+    )}
 
 
 def _import_seeds(db: sqlite3.Connection, puzzles: Iterable[Puzzle]) -> None:
@@ -125,7 +130,7 @@ class Session:
                 raise ValueError("damaged state database")
             self._current = _load_game(db)
             _import_seeds(db, puzzles)
-            self._available = _available_tiers(db)
+            self._queued = _queue_sizes(db)
 
     @property
     def active(self) -> Game | None:
@@ -133,8 +138,25 @@ class Session:
             return self._current
         return None
 
+    def queued(self, tier: Difficulty) -> int:
+        return self._queued.get(tier, 0)
+
     def available(self, tier: Difficulty) -> bool:
-        return tier in self._available
+        return self.queued(tier) > 0
+
+    def enqueue(self, puzzle: Puzzle) -> bool:
+        tier = puzzle.difficulty
+        with _transaction(self._path) as db:
+            sizes = _queue_sizes(db)
+            count = sizes.get(tier, 0)
+            inserted = count < QUEUE_LIMIT and db.execute("""
+                INSERT INTO puzzles (givens, difficulty, solution, score) VALUES (?, ?, ?, ?)
+                ON CONFLICT (givens) DO NOTHING
+            """, (puzzle.givens, tier, puzzle.solution, puzzle.score)).rowcount == 1
+            if inserted:
+                sizes[tier] = count + 1
+        self._queued = sizes
+        return inserted
 
     def start(self, tier: Difficulty, *, replace: bool = False) -> Game | None:
         if not self.available(tier) or (self.active is not None and not replace):
@@ -144,14 +166,15 @@ class Session:
                 SELECT givens, difficulty, solution, score FROM puzzles
                 WHERE difficulty = ? AND consumed = 0 ORDER BY rowid LIMIT 1
             """, (tier,)).fetchone()
-            if row is None:
-                return None
-            game = Game(_puzzle(*row))
-            db.execute("UPDATE puzzles SET consumed = 1 WHERE givens = ?", (game.puzzle.givens,))
-            _save_game(db, game)
-            available = _available_tiers(db)
-        self._current = game
-        self._available = available
+            game = None
+            if row is not None:
+                game = Game(_puzzle(*row))
+                db.execute("UPDATE puzzles SET consumed = 1 WHERE givens = ?", (game.puzzle.givens,))
+                _save_game(db, game)
+            sizes = _queue_sizes(db)
+        self._queued = sizes
+        if game is not None:
+            self._current = game
         return game
 
     def save(self) -> None:

@@ -2,6 +2,7 @@ import json
 import sqlite3
 import unittest
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -82,6 +83,25 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(reopened.active.digit(0), 7)
         self.assertEqual(reopened.start(Difficulty.EXTREME, replace=True).puzzle, self.puzzles[3])
         self.assertEqual(self.open_session().start(Difficulty.HARD, replace=True).puzzle, self.puzzles[1])
+
+    def test_refill_counts_seeds_toward_limit_and_rejects_seen_givens(self):
+        hard = Difficulty.HARD
+        session = self.open_session()
+        first, second, third = self.puzzles[:3]
+        swap = str.maketrans("12", "21")
+        generated = replace(first, givens=first.givens.translate(swap), solution=first.solution.translate(swap))
+        self.assertFalse(session.enqueue(generated))
+        self.assertEqual(session.start(hard).puzzle, first)
+        self.assertFalse(session.enqueue(first))
+        self.assertFalse(session.enqueue(second))
+        self.assertTrue(session.enqueue(generated))
+        self.assertFalse(session.enqueue(generated))
+
+        reopened = self.open_session()
+        for expected in (second, third, generated):
+            self.assertEqual(reopened.start(hard, replace=True).puzzle, expected)
+        self.assertFalse(reopened.available(hard))
+        self.assertFalse(reopened.enqueue(generated))
 
     def test_failed_autosave_preserves_previous_save_and_can_retry(self):
         session = self.open_session()
