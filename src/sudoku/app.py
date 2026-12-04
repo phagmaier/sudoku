@@ -1,6 +1,7 @@
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from threading import Event, Thread
 
 import gi
 
@@ -9,7 +10,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk
 
 from sudoku.board import PEERS
-from sudoku.engine import Difficulty, Engine
+from sudoku.engine import Difficulty, Engine, EngineError, HintUnavailable, Puzzle
 from sudoku.game import CheckResult, Game
 from sudoku.pack import load_pack
 from sudoku.refill import Refill
@@ -102,6 +103,11 @@ _CHECK_MESSAGES = {
     CheckResult.ALL_CORRECT: "All entries are correct so far.",
     CheckResult.INCORRECT_ENTRIES: "Some entries are incorrect.",
 }
+_HINT_MESSAGES = {
+    HintUnavailable.NO_STEP: "No hint is available.",
+    HintUnavailable.WRONG_ENTRIES: "Try Check before asking for a hint.",
+    None: "Could not find a hint. Try again.",
+}
 
 
 class _Cell(Gtk.Button):
@@ -166,12 +172,16 @@ class _Cell(Gtk.Button):
 
 
 class _PlayView(Gtk.Box):
-    def __init__(self, game: Game, show_home: Callable[[], None], save_game: Callable[[], None]):
+    def __init__(self, game: Game, engine: Engine, show_home: Callable[[], None],
+                 save_game: Callable[[], None], queue_focus_scroll: Callable[[], None]):
         super().__init__(
             spacing=22, margin_top=18, margin_bottom=18, margin_start=18, margin_end=18,
         )
         self._game = game
+        self._engine = engine
+        self._hint_request: Event | None = None
         self._save_game = save_game
+        self._queue_focus_scroll = queue_focus_scroll
         self._board = _grid(4, focusable=True, accessible_role=Gtk.AccessibleRole.GROUP)
         self._board.add_css_class("board")
         self._board.update_property([Gtk.AccessibleProperty.LABEL], ["Sudoku board"])
@@ -233,12 +243,23 @@ class _PlayView(Gtk.Box):
         auto = Gtk.CheckButton(label="Auto Candidate", active=game.auto_candidates, focus_on_click=False)
         auto.connect("toggled", self._set_auto)
         edit_controls.append(auto)
+        self._hint_help = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        help_actions = _grid(8)
         check = _button("Check", focus_on_click=False)
         check.connect("clicked", self._check)
-        edit_controls.append(check)
+        help_actions.attach(check, 0, 0, 1, 1)
+        self._hint_button = _button("Hint")
+        self._hint_button.connect("clicked", self._request_hint)
+        help_actions.attach(self._hint_button, 1, 0, 1, 1)
+        self._hint_help.append(help_actions)
         self._check_status = Gtk.Label(
             xalign=0, wrap=True, max_width_chars=22, accessible_role=Gtk.AccessibleRole.STATUS,
         )
+        edit_controls.append(self._hint_help)
+        self._hint_status = Gtk.Label(
+            visible=False, xalign=0, wrap=True, max_width_chars=22, accessible_role=Gtk.AccessibleRole.STATUS,
+        )
+        self._hint_help.append(self._hint_status)
         edit_controls.append(self._check_status)
         self._solved_panel = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL, spacing=10, valign=Gtk.Align.START,
@@ -264,12 +285,18 @@ class _PlayView(Gtk.Box):
         keyboard.connect("key-pressed", self._on_key)
         self.add_controller(keyboard)
 
+    def do_unroot(self) -> None:
+        self.cancel_hint()
+        Gtk.Box.do_unroot(self)
+
     def focus_board(self) -> None:
         self._board.grab_focus()
 
     def scroll_target(self, focus: Gtk.Widget) -> Gtk.Widget:
         if focus is self._board:
             return self._cells[self._game.selected]
+        if focus is self._hint_button and self._hint_status.get_visible():
+            return self._hint_help
         if focus is self._home_button and self._game.solved:
             return self._controls
         return focus
@@ -289,14 +316,15 @@ class _PlayView(Gtk.Box):
             for cell in PEERS[selected]:
                 self._cells[cell].remove_css_class("peer")
 
-    def _show_selection(self, previous: int, *, save: bool = True) -> None:
+    def _show_selection(self, previous: int, *, save: bool = True, scroll: bool = True) -> None:
         selected = self._game.selected
         if selected != previous:
             self._highlight(previous, False)
             self._highlight(selected, True)
             if save and not self._game.solved:
                 self._save_game()
-        self.get_ancestor(Gtk.Viewport).scroll_to(self._cells[selected], None)
+        if scroll:
+            self.get_ancestor(Gtk.Viewport).scroll_to(self._cells[selected], None)
 
     def _pick_cell(self, _button: Gtk.Button, cell: int) -> None:
         previous = self._game.selected
@@ -310,12 +338,14 @@ class _PlayView(Gtk.Box):
             self._save_game()
 
     def _set_auto(self, button: Gtk.CheckButton) -> None:
+        self.cancel_hint()
         self._game.auto_candidates = button.get_active()
         for cell in range(len(self._cells)):
             self._show_cell(cell)
         self._save_game()
 
     def _check(self, _button: Gtk.Button) -> None:
+        self.cancel_hint()
         for cell in self._game.check():
             self._show_cell(cell)
         self._update_check_status()
@@ -325,8 +355,55 @@ class _PlayView(Gtk.Box):
         self._check_status.set_label(message)
         self._check_status.set_visible(bool(message))
 
+    def _set_hint_status(self, message: str) -> None:
+        self._hint_status.set_label(message)
+        self._hint_status.set_visible(bool(message))
+        if message and self._hint_button.has_focus():
+            self._queue_focus_scroll()
+
+    def cancel_hint(self) -> None:
+        if self._hint_request is not None:
+            self._hint_request.set()
+            self._hint_request = None
+        if self._hint_status.get_visible():
+            self._set_hint_status("")
+
+    def _request_hint(self, _button: Gtk.Button) -> None:
+        if self._hint_request is not None or self._game.solved:
+            return
+        board, exclusions = self._game.hint_snapshot()
+        cancel = self._hint_request = Event()
+        self._set_hint_status("Finding a hint…")
+        Thread(
+            target=self._find_hint, args=(self._game.puzzle, board, exclusions, cancel),
+            name="sudoku-hint",
+        ).start()
+
+    def _find_hint(self, puzzle: Puzzle, board: str, exclusions: tuple[int, ...], cancel: Event) -> None:
+        try:
+            result = self._engine.hint(puzzle, board, exclusions=exclusions, cancel=cancel)
+        except EngineError:
+            result = None
+        if not cancel.is_set():
+            GLib.idle_add(self._finish_hint, cancel, result)
+
+    def _finish_hint(self, cancel: Event, result: int | HintUnavailable | None) -> None:
+        if cancel is not self._hint_request:
+            return
+        self._hint_request = None
+        if not isinstance(result, int):
+            self._set_hint_status(_HINT_MESSAGES[result])
+            return
+        self._set_hint_status("")
+        previous = self._game.selected
+        self._game.select(result)
+        self._show_selection(previous, scroll=self._board.has_focus())
+        if self._hint_button.has_focus():
+            self.focus_board()
+
     def _board_changed(self, cells: Sequence[int]) -> None:
         if cells:
+            self.cancel_hint()
             self._save_game()
             for cell in cells:
                 self._show_cell(cell)
@@ -483,6 +560,7 @@ class _SudokuWindow(Gtk.ApplicationWindow):
     def __init__(self, application: Gtk.Application, open_session: Callable[[], Session]):
         super().__init__(application=application, title="Sudoku")
         self._open_session = open_session
+        self._engine = Engine()
         self._session: Session | None = None
         self._refill: Refill | None = None
         self.connect("close-request", self._close_requested)
@@ -518,15 +596,18 @@ class _SudokuWindow(Gtk.ApplicationWindow):
                                       str(exc), "Retry loading")
         else:
             self._storage_notice.set_visible(False)
-            self._refill = Refill(self._session, Engine(), GLib.idle_add, self._refresh_home)
+            self._refill = Refill(self._session, self._engine, GLib.idle_add, self._refresh_home)
             self._refill.maintain()
         self._show_home()
 
     def _close_requested(self, _window: Gtk.Window) -> bool:
-        self.stop_refill()
+        self.stop_workers()
         return False
 
-    def stop_refill(self) -> None:
+    def stop_workers(self) -> None:
+        view = self._viewport.get_child()
+        if isinstance(view, _PlayView):
+            view.cancel_hint()
         if self._refill is not None:
             self._refill.close()
 
@@ -551,7 +632,7 @@ class _SudokuWindow(Gtk.ApplicationWindow):
         else:
             self._storage_notice.set_visible(False)
 
-    def _queue_focus_scroll(self, _window, _property) -> None:
+    def _queue_focus_scroll(self, *_signal_args) -> None:
         clock = self.get_frame_clock()
         if clock is not None and not self._focus_layout_handler:
             self._focus_layout_handler = clock.connect_after("layout", self._scroll_to_focus)
@@ -602,7 +683,7 @@ class _SudokuWindow(Gtk.ApplicationWindow):
 
     def _show_game(self, game: Game) -> None:
         self._refill.cancel_request()
-        view = _PlayView(game, self._show_home, self._save_game)
+        view = _PlayView(game, self._engine, self._show_home, self._save_game, self._queue_focus_scroll)
         self._viewport.set_child(view)
         view.focus_board()
 
@@ -630,7 +711,7 @@ class SudokuApplication(Gtk.Application):
 
     def do_shutdown(self) -> None:
         if self._window is not None:
-            self._window.stop_refill()
+            self._window.stop_workers()
         Gtk.Application.do_shutdown(self)
 
 

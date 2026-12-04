@@ -101,6 +101,11 @@ class Game:
             return self._legal_candidates(cell) & ~self._exclusions[cell]
         return self._manual_notes[cell]
 
+    def hint_snapshot(self) -> tuple[str, tuple[int, ...]]:
+        board = "".join(map(str, self._digits))
+        exclusions = tuple(self._exclusions) if self.auto_candidates and any(self._exclusions) else ()
+        return board, exclusions
+
     def select(self, cell: int) -> None:
         self.selected = cell
 

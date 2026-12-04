@@ -4,11 +4,15 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from sudoku.engine import Difficulty, Engine, EngineError, PuzzleError, unique_solution
+from sudoku.board import DIGIT_BITS
+from sudoku.engine import Difficulty, Engine, EngineError, HintUnavailable, Puzzle, PuzzleError, unique_solution
+from sudoku.pack import load_pack
 
 
 GIVENS = "530070000600195000098000060800060003400803001700020006060000280000419005000080079"
 SOLUTION = "534678912672195348198342567859761423426853791713924856961537284287419635345286179"
+ELIMINATION_BOARD = "080000090032500080960082000050810600621005800398624050543008060216050008879060000"
+PUZZLE = Puzzle(Difficulty.HARD, GIVENS, SOLUTION, score=902)
 
 
 class UniquenessTests(unittest.TestCase):
@@ -77,3 +81,37 @@ class WorkerProtocolTests(unittest.TestCase):
         engine = self.engine("import time\ntime.sleep(2)")
         with self.assertRaisesRegex(EngineError, "timed out"):
             engine.rate(GIVENS, Difficulty.HARD, timeout=0.1)
+
+    def test_hint_refuses_wrong_entries_even_without_a_worker(self):
+        engine = Engine(str(self.worker))
+        self.assertIs(engine.hint(PUZZLE, "531" + GIVENS[3:]), HintUnavailable.WRONG_ENTRIES)
+
+    def test_hint_reports_no_supported_step(self):
+        engine = self.engine("print('T\\tNAKED_SINGLE\\nDONE')")
+        self.assertIs(engine.hint(PUZZLE, GIVENS), HintUnavailable.NO_STEP)
+
+    def test_hint_does_not_point_to_the_solution_digit_as_an_elimination(self):
+        engine = self.engine("print('T\\tNAKED_PAIR\\nS\\tNAKED_PAIR\\t\\t2:4\\nDONE')")
+        with self.assertRaisesRegex(EngineError, "elimination"):
+            engine.hint(PUZZLE, GIVENS)
+
+
+@unittest.skipUnless(os.environ.get("SUDOKU_HODOKU"), "requires the pinned HoDoKu worker")
+class HintEngineTests(unittest.TestCase):
+    def test_hint_uses_current_entries_and_prefers_direct_placement(self):
+        puzzle = load_pack()[0]
+        board = puzzle.givens[:10] + "3" + puzzle.givens[11:]
+        self.assertEqual(Engine().hint(puzzle, board), 46)
+
+    def test_hint_skips_excluded_moves_without_using_them_to_derive_steps(self):
+        puzzle = load_pack()[0]
+        engine = Engine()
+        self.assertEqual(engine.hint(puzzle, ELIMINATION_BOARD), 34)
+        masks = [0] * 81
+        masks[34] = DIGIT_BITS[4] | DIGIT_BITS[int(puzzle.solution[34])]
+        self.assertEqual(engine.hint(puzzle, ELIMINATION_BOARD, exclusions=tuple(masks)), 35)
+        masks[35] = DIGIT_BITS[4]
+        self.assertEqual(engine.hint(puzzle, ELIMINATION_BOARD, exclusions=tuple(masks)), 32)
+
+    def test_hint_reports_no_step_when_no_cells_remain(self):
+        self.assertIs(Engine().hint(PUZZLE, SOLUTION), HintUnavailable.NO_STEP)

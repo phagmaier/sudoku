@@ -51,6 +51,18 @@ public final class HodokuWorker {
         System.out.println(techniques);
         var solver = SudokuSolverFactory.getDefaultSolverInstance();
         switch (args[0]) {
+            case "hint" -> {
+                var grid = new Sudoku2();
+                grid.setSudoku(args[1], false);
+                String board = args[2];
+                for (int cell = 0; cell < board.length(); cell++) {
+                    int digit = board.charAt(cell) - '0';
+                    if (digit != 0 && grid.getValue(cell) == 0) {
+                        grid.setCell(cell / 9, cell % 9, digit, false);
+                    }
+                }
+                hint(solver, grid, args.length > 3 ? args[3] : "");
+            }
             case "rate" -> {
                 var grid = new Sudoku2();
                 grid.setSudoku(args[1], false);
@@ -71,6 +83,30 @@ public final class HodokuWorker {
             }
             default -> throw new IllegalArgumentException(args[0]);
         }
+    }
+
+    private static void hint(SudokuSolver solver, Sudoku2 grid, String exclusions) {
+        var single = solver.getHint(grid, true);
+        if (single != null) {
+            printStep(solver, grid, single);
+            return;
+        }
+        SolutionStep step;
+        while ((step = solver.getHint(grid, false)) != null
+                && step.getType() != SolutionType.GIVE_UP && step.getType() != SolutionType.INCOMPLETE) {
+            boolean allEliminationsHidden = !exclusions.isEmpty() && step.getCandidatesToDelete().stream()
+                    .filter(candidate -> grid.isCandidate(candidate.getIndex(), candidate.getValue()))
+                    .allMatch(candidate -> isExcluded(exclusions, candidate));
+            if (!printStep(solver, grid, step) || !allEliminationsHidden) {
+                return;
+            }
+        }
+    }
+
+    private static boolean isExcluded(String exclusions, Candidate candidate) {
+        int start = 3 * candidate.getIndex();
+        int mask = Integer.parseInt(exclusions, start, start + 3, 16);
+        return (mask & (1 << (candidate.getValue() - 1))) != 0;
     }
 
     private static void seedGenerator(SudokuGenerator generator, long seed) throws ReflectiveOperationException {
@@ -97,7 +133,7 @@ public final class HodokuWorker {
         return true;
     }
 
-    private static void printStep(SudokuSolver solver, Sudoku2 grid, SolutionStep step) {
+    private static boolean printStep(SudokuSolver solver, Sudoku2 grid, SolutionStep step) {
         int[] before = grid.getValues().clone();
         var eliminations = new StringJoiner(",");
         for (Candidate candidate : step.getCandidatesToDelete().stream().distinct().toList()) {
@@ -115,5 +151,6 @@ public final class HodokuWorker {
             }
         }
         System.out.printf("S\t%s\t%s\t%s%n", step.getType().name(), placements, eliminations);
+        return placements.length() == 0 && eliminations.length() != 0;
     }
 }

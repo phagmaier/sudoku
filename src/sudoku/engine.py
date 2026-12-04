@@ -5,12 +5,12 @@ import signal
 import subprocess
 from contextlib import suppress
 from dataclasses import dataclass
-from enum import StrEnum
+from enum import Enum, StrEnum, auto
 from tempfile import TemporaryDirectory
 from threading import Event
 from time import monotonic
 
-from sudoku.board import ALL_DIGITS, PEERS, UNITS_BY_CELL
+from sudoku.board import ALL_DIGITS, DIGIT_BITS, PEERS, UNITS_BY_CELL
 
 
 class Difficulty(StrEnum):
@@ -37,6 +37,11 @@ class PuzzleError(ValueError):
 
 class EngineError(RuntimeError):
     pass
+
+
+class HintUnavailable(Enum):
+    NO_STEP = auto()
+    WRONG_ENTRIES = auto()
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,7 +141,7 @@ def _replay(givens, solution, steps):
         raise PuzzleError("incomplete HoDoKu path")
 
 
-def _reports(output):
+def _records(output):
     lines = output.splitlines()
     if not lines or lines.pop() != "DONE":
         raise EngineError("missing HoDoKu completion record")
@@ -144,7 +149,17 @@ def _reports(output):
     header = next(records, "").split("\t")
     if len(header) < 2 or header[0] != "T" or not all(map(_TECHNIQUE.fullmatch, header[1:])):
         raise EngineError("missing or malformed HoDoKu technique profile")
-    techniques = set(header[1:])
+    return set(header[1:]), records
+
+
+def _step(fields, techniques):
+    if fields[1] not in techniques:
+        raise EngineError(f"unknown HoDoKu technique: {fields[1]}")
+    return tuple(fields[1:])
+
+
+def _reports(output):
+    techniques, records = _records(output)
     report = None
     for line in records:
         fields = line.split("\t")
@@ -157,13 +172,34 @@ def _reports(output):
             report = (givens, tier, int(score), solution)
             steps = []
         elif len(fields) == 4 and fields[0] == "S" and report is not None:
-            if fields[1] not in techniques:
-                raise EngineError(f"unknown HoDoKu technique: {fields[1]}")
-            steps.append(tuple(fields[1:]))
+            steps.append(_step(fields, techniques))
         else:
             raise EngineError("unexpected HoDoKu output")
     if report is not None:
         yield report, steps
+
+
+def _hint_cell(output, board, solution, exclusions):
+    techniques, records = _records(output)
+    for line in records:
+        fields = line.split("\t")
+        if len(fields) != 4 or fields[0] != "S":
+            raise EngineError("unexpected HoDoKu hint output")
+        technique, placements, eliminations = _step(fields, techniques)
+        if technique in _UNRATED_STEPS or not (placements or eliminations):
+            raise EngineError(f"unsupported HoDoKu hint: {technique}")
+        target = None
+        for placing, moves in ((True, placements), (False, eliminations)):
+            for cell, digit in _moves(moves):
+                if (board[cell] != "0" or (digit == solution[cell]) != placing
+                        or any(board[peer] == digit for peer in PEERS[cell])):
+                    action = "placement" if placing else "elimination"
+                    raise EngineError(f"invalid HoDoKu hint {action}: {technique}")
+                if target is None and (placing or not exclusions or not exclusions[cell] & DIGIT_BITS[int(digit)]):
+                    target = cell
+        if target is not None:
+            return target
+    return HintUnavailable.NO_STEP
 
 
 def _admit(report, steps, difficulty, *, givens=None, solution=None):
@@ -191,7 +227,7 @@ def _communicate(process: subprocess.Popen, timeout: float, cancel: Event | None
         except subprocess.TimeoutExpired:
             if remaining <= 0.1:
                 raise
-    raise EngineError("HoDoKu generation canceled")
+    raise EngineError("HoDoKu operation canceled")
 
 
 class Engine:
@@ -201,7 +237,7 @@ class Engine:
 
     def _run(self, args, timeout, cancel=None):
         if cancel is not None and cancel.is_set():
-            raise EngineError("HoDoKu generation canceled")
+            raise EngineError("HoDoKu operation canceled")
         try:
             with TemporaryDirectory(prefix="sudoku-hodoku-") as work, subprocess.Popen(
                 [self.executable, *map(str, args)], cwd=work, stdin=subprocess.DEVNULL,
@@ -220,11 +256,20 @@ class Engine:
             raise EngineError(f"could not run HoDoKu: {exc}") from exc
         if process.returncode != 0:
             raise EngineError(f"HoDoKu exited with status {process.returncode}: {stderr.strip()}")
-        return tuple(_reports(stdout))
+        return stdout
+
+    def hint(self, puzzle: Puzzle, board: str, *, exclusions: tuple[int, ...] = (),
+             timeout: float = 5, cancel: Event | None = None) -> int | HintUnavailable:
+        if any(digit != "0" and digit != answer for digit, answer in zip(board, puzzle.solution, strict=True)):
+            return HintUnavailable.WRONG_ENTRIES
+        args = ("hint", puzzle.givens, board)
+        if exclusions:
+            args += ("".join(f"{mask:03x}" for mask in exclusions),)
+        return _hint_cell(self._run(args, timeout, cancel), board, puzzle.solution, exclusions)
 
     def rate(self, givens: str, difficulty: Difficulty, *, timeout: float = 5) -> Puzzle:
         solution = unique_solution(givens)
-        reports = self._run(("rate", givens), timeout)
+        reports = tuple(_reports(self._run(("rate", givens), timeout)))
         if not reports:
             raise PuzzleError("HoDoKu found no complete rated path")
         if len(reports) != 1:
@@ -238,7 +283,8 @@ class Engine:
             raise ValueError("generation requires 1 <= count <= attempts")
         if seed is None:
             seed = secrets.randbits(48)
-        reports = self._run(("generate", _ENGINE_TIERS[difficulty], count, attempts, seed), timeout, cancel)
+        output = self._run(("generate", _ENGINE_TIERS[difficulty], count, attempts, seed), timeout, cancel)
+        reports = tuple(_reports(output))
         if len(reports) > count:
             raise EngineError("too many HoDoKu generation results")
         puzzles = tuple(_admit(report, steps, difficulty) for report, steps in reports)

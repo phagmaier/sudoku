@@ -48,7 +48,7 @@ class RefillGtkTests(unittest.TestCase):
         with patch.dict(os.environ, SUDOKU_HODOKU=str(worker)):
             window = _SudokuWindow(app, lambda: session)
         self.addCleanup(window.destroy)
-        self.addCleanup(window.stop_refill)
+        self.addCleanup(window.stop_workers)
 
         def button(label):
             return next((widget for widget in _widgets(window)

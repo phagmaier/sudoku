@@ -8,7 +8,7 @@ An offline classic Sudoku desktop app for NixOS/Hyprland. Behavior and acceptanc
 - Build with `nix build .`, which re-rates the packaged launch pack without a display. Run with `nix run .`. Use `nix flake check` to validate the desktop entry and reproduce the launch pack.
 - For pre-commit checks that need untracked source files, use `nix build path:.` and `nix flake check path:.` only in a checkout without local secrets or unrelated data.
 - Run tests with `nix develop -c env -u DISPLAY -u WAYLAND_DISPLAY PYTHONPATH=src python -m unittest discover`; use a specific test module to focus the run.
-- Run the GTK refill flow separately on Wayland: `nix develop -c env GDK_BACKEND=wayland PYTHONPATH=src python -m unittest tests.test_refill_gtk`.
+- Run the GTK refill and hint flows on Wayland: `nix develop -c env GDK_BACKEND=wayland PYTHONPATH=src python -m unittest tests.test_refill_gtk tests.test_hint_gtk`.
 - Launch the built desktop entry with `nix develop -c env GDK_BACKEND=wayland gio launch "$PWD/result/share/applications/io.github.phagmaier.Sudoku.desktop"`.
 - Quit Sudoku before launching a rebuilt package or changing its test environment. For save/relaunch checks, reuse one temporary `XDG_STATE_HOME` across test launches.
 - For scripted Wayland checks, use a spare Hyprland workspace and `nix shell --inputs-from . nixpkgs#grim nixpkgs#wtype nixpkgs#wlrctl` for capture and input.
